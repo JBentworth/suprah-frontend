@@ -13,7 +13,7 @@ export type DealStage =
   | 'funded'
   | 'cancelled';
 
-export type DealSource = 'supra' | 'web' | 'crm';
+export type DealSource = 'supra' | 'web' | 'crm' | 'dealerscloud' | (string & {});
 
 export type DealClosedAs = 'declined' | 'sold';
 
@@ -73,6 +73,15 @@ export interface DealSummary {
   blockingFlags: number;
   warningFlags: number;
   docCount: number;
+  /** Set by the server. Absent on older payloads — the badge then uses `source`. */
+  creditAppReceived?: boolean;
+  /**
+   * Server gap list. Each entry clears once that item is saved.
+   * `blocksFi` items are still required before Structured / Ready for F&I / In F&I.
+   */
+  missingItems?: { code: string; label: string; blocksSubmit: boolean; blocksFi: boolean }[];
+  /** Older name for the same list, if a payload still sends it. */
+  missing?: unknown;
   submittedAt?: string;
   createdAt: string;
   updatedAt: string;
