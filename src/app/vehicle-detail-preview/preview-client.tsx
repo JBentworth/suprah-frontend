@@ -9,8 +9,8 @@ export function VehicleDetailPreviewClient() {
   const params = useSearchParams();
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const scene = params.get("scene") || "overview";
-  const vehicle = PREVIEW_VEHICLES[0];
-  const leads = PREVIEW_LEADS[vehicle.id] || [];
+  const vehicle = scene === "empty" ? PREVIEW_VEHICLES[2] : PREVIEW_VEHICLES[0];
+  const leads = scene === "empty" ? [] : PREVIEW_LEADS[vehicle.id] || [];
   const getToken = React.useCallback(async () => "preview", []);
   const [mobileInspector, setMobileInspector] = React.useState(true);
 
@@ -34,15 +34,15 @@ export function VehicleDetailPreviewClient() {
   }, [theme]);
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col border-x border-border/40">
+    <div className="h-dvh overflow-hidden bg-background text-foreground">
+      <div className="mx-auto flex h-dvh w-full max-w-6xl flex-col border-x border-border/40">
         <div className="flex min-h-12 items-center justify-between border-b border-border/40 px-4 py-2">
           <div>
             <p className="text-[11px] font-black uppercase tracking-[0.16em] text-primary/80">Vehicle Inspector</p>
             <p className="text-[11px] text-muted-foreground">Internal preview · sample car only</p>
           </div>
         </div>
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 overflow-hidden">
           <VehicleDetailView
             vehicle={vehicle}
             internal
@@ -68,7 +68,7 @@ export function VehicleDetailPreviewClient() {
 
 function LeadsTabOpener() {
   React.useEffect(() => {
-    const button = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Leads");
+    const button = document.querySelector<HTMLButtonElement>('[data-tab="leads"]');
     button?.click();
   }, []);
   return null;

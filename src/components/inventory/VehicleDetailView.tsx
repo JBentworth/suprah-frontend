@@ -44,6 +44,7 @@ import { splitVehicleOptions } from "@/lib/vehicle-options";
 import { useAuth } from "@/providers/AuthProvider";
 import type { VehicleLead } from "@/lib/inventory-lead-match";
 import { internalDetailTabs } from "@/lib/inventory-vehicle-detail";
+import { VehicleInternalCockpit } from "@/components/inventory/VehicleInternalCockpit";
 import {
   InternalActions,
   InternalFacts,
@@ -648,7 +649,27 @@ function Gallery({
   );
 }
 
-export function VehicleDetailView({
+export function VehicleDetailView(props: VehicleDetailViewProps) {
+  if (props.internal) {
+    return (
+      <VehicleInternalCockpit
+        vehicle={props.vehicle}
+        previewAdmin={props.previewAdmin}
+        previewLeads={props.previewLeads}
+        getToken={props.getToken}
+        staffActions={props.staffActions}
+        onCreateLoad={props.onCreateLoad}
+        onQuoteClick={props.onQuoteClick}
+        onStartDeal={props.onStartDeal}
+        onTransfer={props.onTransfer}
+        onShare={props.onShare}
+      />
+    );
+  }
+  return <CustomerVehicleDetailView {...props} />;
+}
+
+function CustomerVehicleDetailView({
   vehicle,
   onInquiryClick,
   onApplyNow,
@@ -768,9 +789,7 @@ export function VehicleDetailView({
   const profitPct =
     profit && vehicle.cost ? Math.round((profit / vehicle.cost) * 100) : null;
 
-  const TABS: Array<{ id: Tab; label: string }> = internal
-    ? internalDetailTabs(isAdmin)
-    : [
+  const TABS: Array<{ id: Tab; label: string }> = [
         { id: "overview", label: "Overview" },
         { id: "specs", label: "Full Specs" },
         { id: "features", label: "Features" },

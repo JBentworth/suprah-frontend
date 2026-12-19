@@ -30,6 +30,8 @@ export const PREVIEW_VEHICLES: Vehicle[] = [
     transmission: "Automatic",
     driveTrain: "4WD",
     exteriorColor: "Quicksand",
+    dateAdded: new Date(Date.now() - 12 * 24 * 60 * 60 * 1000).toISOString(),
+    priceUpdatedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
   },
   {
     id: "veh-preview-2",
