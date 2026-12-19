@@ -13,7 +13,7 @@ export type DealStage =
   | 'funded'
   | 'cancelled';
 
-export type DealSource = 'supra' | 'web' | 'crm';
+export type DealSource = 'supra' | 'web' | 'crm' | 'dealerscloud' | (string & {});
 
 export type DealClosedAs = 'declined' | 'sold';
 
@@ -40,6 +40,147 @@ export interface PersonRef {
   name: string;
 }
 
+export type DcHandoffStatus = 'requested' | 'entered' | 'failed';
+
+/** Person stamped on a DealersCloud handoff. Name can be missing on an older payload. */
+export interface DcActor {
+  id?: string;
+  name?: string;
+}
+
+/**
+ * DealersCloud entry request. The desk never calls DealersCloud — a person
+ * (or a browser bot) types the entry sheet in. Sensitive fields are not part
+ * of this shape.
+ */
+export interface DcHandoff {
+  status: DcHandoffStatus | string;
+  requestedBy?: DcActor | null;
+  requestedAt?: string;
+  snapshot?: Record<string, unknown>;
+  fieldOrder?: string[];
+  entrySheet?: string | null;
+  dcDealId?: string | null;
+  dcUrl?: string | null;
+  note?: string | null;
+  updatedBy?: DcActor | null;
+  updatedAt?: string | null;
+  history?: DcHandoffHistoryEntry[];
+}
+
+export interface DcHandoffHistoryEntry {
+  status?: string;
+  at?: string;
+  by?: DcActor | null;
+  note?: string | null;
+  dcDealId?: string | null;
+  dcUrl?: string | null;
+}
+
+export interface DealersCloudRef {
+  dealId?: string | null;
+  dealUrl?: string | null;
+}
+
+/** One row from GET /dc-handoffs. */
+export interface DcHandoffListItem {
+  dealId: string;
+  dealNumber?: number | string | null;
+  buyerName?: string | null;
+  stock?: string | null;
+  requestedAt?: string | null;
+  status?: DcHandoffStatus | string | null;
+  entrySheet?: string | null;
+}
+
+/** Another open deal already using this stock number. */
+export interface DuplicateStockDeal {
+  dealId: string;
+  dealNumber: number;
+  customerName?: string | null;
+  salespersonName?: string | null;
+  stage?: string | null;
+}
+
+/** GET /deals/stock-check. `enabled: false` means the desk should stay quiet. */
+export interface StockCheckResult {
+  enabled?: boolean;
+  stockNumber?: string;
+  duplicateStock?: DuplicateStockDeal[];
+}
+
+export type AutoAdvanceStatus = 'off' | 'paused' | 'waiting' | 'advancing' | 'ready' | 'stopped';
+
+/** Live auto-advance state on a deal, and the body of GET/POST …/auto-advance. */
+export interface AutoAdvance {
+  enabled?: boolean;
+  paused?: boolean;
+  status?: AutoAdvanceStatus | string;
+  /** Chip text, e.g. "Auto: waiting on Driver's license". */
+  label?: string;
+  waitingOn?: string[];
+  /** Present on GET/POST …/auto-advance. Absent on older deal payloads. */
+  minReadiness?: number;
+}
+
+export interface AutoAdvanceBlocker {
+  code?: string;
+  label?: string;
+}
+
+/** One automatic stage move. */
+export interface AutoAdvanceMove {
+  from?: string;
+  to?: string;
+  at?: string;
+  by?: 'auto' | string;
+  reasons?: string[];
+  readiness?: number;
+  lenderId?: string;
+}
+
+export interface SigningText {
+  status?: 'pending' | 'sent' | string;
+  body?: string;
+  draftedAt?: string;
+  sentAt?: string;
+}
+
+export interface AlternativeVehicle {
+  stockNumber?: string;
+  year?: number;
+  make?: string;
+  model?: string;
+  price?: number;
+  bodyStyle?: string;
+}
+
+export interface AlternativeOption {
+  rank?: number;
+  kind?: 'lender' | 'term' | 'down_payment' | 'co_signer' | 'inventory' | string;
+  lender?: string;
+  term?: number;
+  rate?: number;
+  payment?: number;
+  down?: number;
+  ltv?: number;
+  amountFinanced?: number;
+  approvalOdds?: number | string;
+  gross?: number;
+  /** Plain sentence describing what changed. */
+  changed?: string;
+  needsCoSigner?: boolean;
+  vehicle?: AlternativeVehicle | null;
+}
+
+export interface DealAlternatives {
+  generatedAt?: string;
+  /** Machine codes such as no_lender, ltv_high, payment_target. */
+  reasons?: string[];
+  inputs?: Record<string, unknown>;
+  options?: AlternativeOption[];
+}
+
 export interface DealSummary {
   id: string;
   dealNumber: number;
@@ -53,7 +194,14 @@ export interface DealSummary {
   customerName: string;
   vehicleLabel: string;
   stockNumber?: string | null;
-  purchaseType?: 'cash' | 'finance';
+  /**
+   * Queue summaries and `deal:upsert` set this when the stock number is
+   * already on another deal. Absent on older payloads — no badge then.
+   */
+  hasDuplicateStock?: boolean;
+  /** Deal detail (and create / submit / start) include the other deals. Updates include it only when the stock number changed. */
+  duplicateStock?: DuplicateStockDeal[];
+  purchaseType?: 'cash' | 'finance' | 'purchase_contract';
   outOfState?: boolean;
   createdBy?: PersonRef | null;
   salesperson: PersonRef | null;
@@ -73,10 +221,76 @@ export interface DealSummary {
   blockingFlags: number;
   warningFlags: number;
   docCount: number;
+  /**
+   * Present only while multi-trade is on. `value` is the credit: allowance
+   * when that number is set (including 0), otherwise ACV.
+   */
+  trades?: DealTrade[];
+  tradeCount?: number;
+  tradeValue?: number;
+  tradePayoff?: number;
+  netTradeEquity?: number;
+  /**
+   * Present on a purchase-contract deal while that flag is on.
+   * Rate, term, and payment are the recorded contract, not a lender quote.
+   */
+  contract?: {
+    rate: number | null;
+    term: number | null;
+    monthlyPayment: number | null;
+    downPayment: number | null;
+    amountFinanced: number | null;
+  };
+  /** Set by the server. Absent on older payloads — the badge then uses `source`. */
+  creditAppReceived?: boolean;
+  /**
+   * DealersCloud handoff. Missing when that flag is off (hide the UI).
+   * Null means the deal has not been sent yet.
+   */
+  dcHandoff?: DcHandoff | null;
+  /**
+   * Auto-advance chip. Missing, `enabled: false`, or status `off` hides it.
+   * Older payloads omit the object.
+   */
+  autoAdvance?: AutoAdvance | null;
+  /**
+   * The desk predicted a DealersCloud result and nobody has recorded it yet.
+   * Missing or false hides the queue badge.
+   */
+  outcomePending?: boolean;
+  /**
+   * Server gap list. Each entry clears once that item is saved.
+   * `blocksFi` items are still required before Structured / Ready for F&I / In F&I.
+   */
+  missingItems?: { code: string; label: string; blocksSubmit: boolean; blocksFi: boolean }[];
+  /** Older name for the same list, if a payload still sends it. */
+  missing?: unknown;
   submittedAt?: string;
   createdAt: string;
   updatedAt: string;
   lastActivityAt?: string;
+}
+
+export interface DealTrade {
+  id: string | null;
+  index: number;
+  label: string;
+  vin: string | null;
+  year: number | null;
+  make: string | null;
+  model: string | null;
+  trim: string | null;
+  color: string | null;
+  mileage: number | null;
+  acv: number | null;
+  allowance: number | null;
+  /** Credit in the total: allowance when set (including 0), otherwise ACV. */
+  value: number;
+  desiredValue: number | null;
+  payoff: number | null;
+  payoffPerDiem: number | null;
+  payoffGoodThrough: string | null;
+  lienholder: string | null;
 }
 
 export interface DealFlag {
@@ -108,6 +322,47 @@ export interface LenderMatch {
   processingFee?: number;
   estimateOnly?: boolean;
   notes?: string[];
+  /**
+   * How this lender has matched DealersCloud on similar deals.
+   * Missing when approval tracking is off — the row stays as it was.
+   */
+  trackRecord?: LenderTrackRecord | null;
+  /**
+   * Present when lender rules ran. Missing on an older payload — the ranking
+   * then stays the rate-sheet list it already was.
+   */
+  eligibility?: LenderEligibility;
+  appliedRules?: AppliedLenderRule[];
+  fmNotes?: FmNote[];
+}
+
+export type EligibilityStatus = 'eligible' | 'ineligible' | 'unknown';
+
+export interface LenderEligibility {
+  status?: EligibilityStatus | string;
+  reasons?: string[];
+  info?: string[];
+  rankingAdjustment?: number;
+}
+
+export interface AppliedLenderRule {
+  id?: string;
+  version?: number;
+  status?: string;
+  source?: { kind?: string; reference?: string; attachmentUrl?: string };
+  lastVerifiedAt?: string | null;
+  stale?: boolean;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+}
+
+export interface FmNote {
+  id?: string;
+  author?: { id?: string; name?: string } | string;
+  authorName?: string;
+  text?: string;
+  createdAt?: string;
+  tags?: string[];
 }
 
 export interface SelectedLender extends LenderMatch {
@@ -194,6 +449,8 @@ export interface DealDetail extends DealSummary {
     trim?: string;
     color?: string;
     mileage?: number;
+    /** Appraised cash value. Used as the credit when allowance is unset. */
+    acv?: number;
     allowance?: number;
     desiredValue?: number;
     payoff?: number;
@@ -210,11 +467,22 @@ export interface DealDetail extends DealSummary {
     backendProducts?: number;
     desiredPayment?: number;
     desiredTerm?: number;
-    purchaseType?: 'cash' | 'finance';
+    purchaseType?: 'cash' | 'finance' | 'purchase_contract';
+    /** Purchase contract APR percent. 0 is a real rate. */
+    rate?: number;
+    /** Purchase contract term in months. Counts as set at 1 or more. */
+    term?: number;
+    /** Purchase contract payment. Counts as set when greater than 0. */
+    monthlyPayment?: number;
     downPaymentWhen?: string;
     downPaymentMethod?: 'cash' | 'personal_check' | 'cashiers_check' | 'card';
     priceComments?: string;
     firstTimeBuyer?: boolean;
+    isFirstTimeBuyer?: boolean;
+    /** Dealer submits the loan. Absent until someone answers it. */
+    isIndirect?: boolean;
+    /** Buyer signs the contract at the dealership. */
+    signingInPerson?: boolean;
     preApproval?: { has?: boolean; where?: string; amount?: number; rate?: number; term?: number; ltv?: number };
   };
   creditApp: {
@@ -229,6 +497,10 @@ export interface DealDetail extends DealSummary {
     monthlyDebt?: number;
     creditScore?: number;
     creditScoreSource?: 'self_reported' | 'bureau' | 'lender';
+    isFirstTimeBuyer?: boolean;
+    /** Age of the credit file, in months. */
+    creditHistoryMonths?: number;
+    creditUnionMember?: boolean;
     ssnLast4?: string;
     ssnMasked?: string;
     hasFullSsn?: boolean;
@@ -255,6 +527,20 @@ export interface DealDetail extends DealSummary {
     hasExtraction?: boolean;
   };
   lenderMatches: LenderMatch[];
+  /**
+   * The prediction the desk is waiting to compare with DealersCloud.
+   * Missing when approval tracking is off.
+   */
+  currentPrediction?: ApprovalPrediction | null;
+  /**
+   * The latest recorded DealersCloud result, when someone has saved one.
+   */
+  outcome?: DealOutcomeSummary | null;
+  /**
+   * Lenders a program rule removed from the ranking. Omitted when lender
+   * rules are off — treat a missing list as empty.
+   */
+  doesntQualify?: LenderMatch[];
   selectedLender: SelectedLender | null;
   stageHistory: { stage: DealStage; label: string; enteredAt: string; exitedAt?: string; durationMs?: number; actorName?: string }[];
   offerAttempts: { fmId: string; fmName?: string; offeredAt?: string; outcome: string; at: string; round: number }[];
@@ -265,6 +551,18 @@ export interface DealDetail extends DealSummary {
   depositRequested: boolean;
   /** Deposit taken during Working / Deposit. */
   deposit?: DealDeposit | null;
+  /** Links recorded after someone pastes the deal back from DealersCloud. */
+  externalRefs?: {
+    dealersCloud?: DealersCloudRef | null;
+  } | null;
+  /** What auto-advance is held on. Omitted when there is nothing to wait for. */
+  blockers?: AutoAdvanceBlocker[];
+  /** Automatic stage moves. Manual history stays on stageHistory. */
+  history?: AutoAdvanceMove[];
+  /** Draft or already-sent signing copy. The desk shows it read-only. */
+  signingText?: SigningText | null;
+  /** Other structures that could fund the deal. Hidden when `options` is missing. */
+  alternatives?: DealAlternatives | null;
 }
 
 export interface DealMessage {
@@ -352,6 +650,16 @@ export interface Bootstrap {
   };
   capabilities: { aiProvider: 'anthropic' | 'openai' | 'none'; piiEncryption: boolean };
   myPresence: { available: boolean; activeDealCount: number } | null;
+  /**
+   * Absent unless a Deal Desk flag is on. Missing `features`, or a missing
+   * flag, means that part of the desk stays as it is today.
+   */
+  features?: {
+    multiTrade?: true;
+    purchaseContract?: true;
+    purchaseTypes?: Array<'cash' | 'finance' | 'purchase_contract'>;
+    purchaseContractDocuments?: string[];
+  };
   consentText: string;
   requiredDocuments: string[];
   requiredDocumentsCash?: string[];
@@ -416,7 +724,138 @@ export interface DealDeskSettings {
   requireDocsToSubmit: boolean;
   assignmentMode: 'manual' | 'auto';
   showLiveEstimate: boolean;
+  /** Present once the server stores lender-rule governance. Absent on an older settings payload. */
+  lenderRuleApproverRoles?: Array<'employee' | 'manager' | 'admin'>;
+  lenderRuleApproverIds?: string[];
+  lenderRuleStaleDays?: number;
   widget: { enabled: boolean; allowedOrigins: string[]; depositAmount: number; headline?: string; accentColor?: string };
+}
+
+export type LenderRuleStatus = 'active' | 'proposed' | 'expired' | 'rejected';
+export type LenderRuleSourceKind = 'fm_note' | 'rate_sheet' | 'lender_rep';
+
+export interface LenderRule {
+  id?: string;
+  lenderId?: string;
+  lenderName?: string;
+  active?: boolean;
+  version?: number;
+  status?: LenderRuleStatus | string;
+  owner?: string | null;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  source?: { kind?: LenderRuleSourceKind | string; reference?: string; attachmentUrl?: string };
+  lastVerifiedAt?: string | null;
+  lastVerifiedBy?: string | null;
+  shortName?: string;
+  membershipRequired?: boolean;
+  membershipHow?: string;
+  membershipRequirement?: string;
+  outOfState?: 'allowed' | 'not_allowed' | 'in_person_only' | string;
+  establishedCreditRequired?: boolean;
+  rankingAdjustments?: { ftbWithEstablishedCredit?: number | null };
+  geographicEligibility?: string;
+  states?: string[];
+  employerEligibility?: string;
+  employers?: string[];
+  requirement?: string;
+  firstTimeBuyer?: {
+    allowed?: boolean | null;
+    direct?: boolean | null;
+    indirect?: boolean | null;
+    establishedCreditRequired?: boolean | null;
+    minEmploymentMonths?: number | null;
+  };
+  minEmploymentMonths?: number;
+  minResidenceMonths?: number;
+  minCreditHistoryMonths?: number;
+  minScore?: number;
+  maxTerm?: number;
+  maxLtv?: number;
+  maxMileage?: number;
+  minModelYear?: number;
+  updatedAt?: string;
+  /** Set when a recorded miss should make someone look at this rule again. */
+  needsReview?: boolean;
+  reviewReason?: string | null;
+  reviewDealId?: string | null;
+}
+
+export type OutcomeResult = 'approved_as_is' | 'countered' | 'declined' | 'customer_walked';
+export type OutcomeReasonCode =
+  | 'rate_higher'
+  | 'ltv_too_high'
+  | 'pti_dti'
+  | 'income_verification'
+  | 'credit_score'
+  | 'time_on_job'
+  | 'stips'
+  | 'out_of_state'
+  | 'customer_declined_terms'
+  | 'other';
+export type OutcomeClassification = 'hit' | 'partial' | 'miss' | 'walked';
+export type ApproverType = 'desk' | 'auto' | 'manual';
+
+/** Same shape on a ranked lender, a live quote, and GET /lenders/track-record. */
+export interface LenderTrackRecord {
+  lenderId?: string;
+  lenderName?: string;
+  approvedAsIs?: number;
+  total?: number;
+  partial?: number;
+  miss?: number;
+  avgDeltaDollars?: number | null;
+  /** `rule:<ids>` or an LTV band such as `115-125`. */
+  bucket?: string;
+  sampleSize?: number;
+}
+
+export interface ApprovalPrediction {
+  id?: string;
+  dealNumber?: number | string;
+  predictedAt?: string;
+  predictedBy?: { id?: string; name?: string } | 'auto';
+  approverType?: ApproverType | string;
+  lender?: { id?: string; name?: string } | null;
+  rate?: number | null;
+  term?: number | null;
+  payment?: number | null;
+  down?: number | null;
+  amountFinanced?: number | null;
+  ltv?: number | null;
+  bookValue?: number | null;
+  bookSource?: string | null;
+  readiness?: number | null;
+  appliedRules?: { id?: string; version?: number }[];
+  current?: boolean;
+}
+
+/** Compact outcome on the deal detail. The outcome GET may send the same fields plus the structure. */
+export interface DealOutcomeSummary {
+  result?: OutcomeResult | string;
+  classification?: OutcomeClassification | null;
+  lenderMatched?: boolean | null;
+  paymentGap?: number | null;
+  rateGap?: number | null;
+  reasonCode?: OutcomeReasonCode | string | null;
+  reason?: string | null;
+  source?: string | null;
+  recordedAt?: string | null;
+  predictionId?: string | null;
+  lender?: { id?: string; name?: string } | null;
+  rate?: number | null;
+  term?: number | null;
+  payment?: number | null;
+  amountFinanced?: number | null;
+  backendProducts?: { name?: string; price?: number | null }[];
+}
+
+export interface LenderRuleHistoryEntry {
+  at?: string;
+  actorId?: string | null;
+  actorName?: string | null;
+  action?: string;
+  reason?: string;
 }
 
 export interface Person {
@@ -497,6 +936,8 @@ export interface QuoteResult {
   fitCount: number;
   total: number;
   topReasons?: string[];
+  /** Lenders a program rule removed. Missing when rules are off. */
+  doesntQualify?: LenderMatch[];
 }
 
 export interface RateGuide {

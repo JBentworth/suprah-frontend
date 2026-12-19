@@ -13,14 +13,20 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Plus, Search, LayoutGrid, List, Settings2, BarChart3, Inbox, WifiOff, Power, Timer, Hourglass, Rocket, Handshake,
   Flame, Layers, X, AlertTriangle, FileText, ShieldAlert, ChevronRight, Star, SlidersHorizontal, RotateCcw, Rows3, Rows4,
-  ChevronsLeftRight, ChevronsRightLeft, CheckCircle2, ArrowRight, Hand, Check, Loader2, Trash2,
+  ChevronsLeftRight, ChevronsRightLeft, CheckCircle2, ArrowRight, Hand, Check, Loader2, Trash2, ClipboardList,
 } from 'lucide-react';
 import { Button, EmptyState, ErrorBanner, Skeleton, Avatar, LiveDot } from './ui';
-import { StageBadge, SlaTimer, OfferCountdown, SourceBadge, ReadinessRing } from './parts';
+import { StageBadge, SlaTimer, OfferCountdown, SourceBadge, CreditAppReceivedBadge, MissingChecklist, ReadinessRing, DcStatusChip, NeedsDcResultBadge } from './parts';
+import { AccuracyWeekLink } from './AccuracyView';
+import { DupStockBadge } from './DuplicateStockWarning';
+import { AutoAdvanceChip } from './AutoAdvance';
 import { InsightsView } from './InsightsView';
-import { useDeals, useMetrics, usePresence, useSocketConnected, useNow, toast, loadBootstrap } from '@/lib/deal-desk/hooks';
+import { useDeals, useMetrics, usePresence, useSocketConnected, useNow, toast, loadBootstrap, useBootstrap } from '@/lib/deal-desk/hooks';
+import { queueTradeLabel, readFeatures } from '@/lib/deal-desk/trades';
 import { dealDeskApi } from '@/lib/deal-desk/api';
 import { OPEN_STAGES, STAGE_META, duration, money, cn, slaState } from '@/lib/deal-desk/format';
+import { isDcEntryRequested } from '@/lib/deal-desk/dcHandoff';
+import { isOutcomePending } from '@/lib/deal-desk/approvalAccuracy';
 import type { DealScope, DealSummary, DealStage } from '@/lib/deal-desk/types';
 
 type View = 'board' | 'list';
@@ -42,6 +48,8 @@ export function QueueView() {
   const [q, setQ] = React.useState('');
   const [source, setSource] = React.useState('');
   const [stock, setStock] = React.useState('');
+  const [dcRequested, setDcRequested] = React.useState(false);
+  const [needsDcResult, setNeedsDcResult] = React.useState(false);
   // "All members" or one teammate — everyone can look at anyone's deals
   const [member, setMemberState] = React.useState(params.get('member') || '');
   const [people, setPeople] = React.useState<{ id: string; name: string }[]>([]);
@@ -88,6 +96,9 @@ export function QueueView() {
   }, []);
 
   const { deals, total, loading, error, reload, flash, boot } = useDeals({ scope, q, source, stock, member });
+  const dcRequestedCount = deals.filter(isDcEntryRequested).length;
+  const needsDcResultCount = deals.filter(isOutcomePending).length;
+  const shownDeals = deals.filter((deal) => (dcRequested ? isDcEntryRequested(deal) : true) && (needsDcResult ? isOutcomePending(deal) : true));
   const [prefs, updatePrefs] = useBoardPrefs();
   const roles = boot?.roles;
   const sla = boot?.settings.sla;
@@ -162,6 +173,11 @@ export function QueueView() {
           <div className="flex flex-wrap items-center gap-2">
             <TabSwitch tab={tab} setTab={setTab} />
             {roles?.isFm && <AvailabilityToggle />}
+            <Link href="/crm/deal-desk/dc-entry">
+              <Button variant="outline" className="h-10 border-white/10 bg-background/40 backdrop-blur" icon={<ClipboardList className="size-4" />}>
+                <span className="hidden sm:inline">DC entry</span>
+              </Button>
+            </Link>
             {roles?.isStaff && (
               <Link href="/crm/deal-desk/settings" aria-label="Settings">
                 <Button variant="outline" className="h-10 border-white/10 bg-background/40 backdrop-blur" icon={<Settings2 className="size-4" />}>
@@ -175,6 +191,8 @@ export function QueueView() {
           </div>
         </div>
       </header>
+
+      {tab === 'queue' && <AccuracyWeekLink />}
 
       {tab === 'insights' ? (
         <div className="mt-5">
@@ -274,6 +292,32 @@ export function QueueView() {
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setDcRequested((on) => !on)}
+                  aria-pressed={dcRequested}
+                  className={cn(
+                    'h-9 shrink-0 rounded-xl px-3 text-xs font-semibold transition',
+                    dcRequested
+                      ? 'bg-amber-500/15 text-amber-800 ring-2 ring-amber-500/30 dark:text-amber-200'
+                      : 'border border-black/[0.07] bg-background/50 text-muted-foreground hover:text-foreground dark:border-white/[0.08]',
+                  )}
+                >
+                  DC entry requested{dcRequestedCount > 0 ? ` · ${dcRequestedCount}` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNeedsDcResult((on) => !on)}
+                  aria-pressed={needsDcResult}
+                  className={cn(
+                    'h-9 shrink-0 rounded-xl px-3 text-xs font-semibold transition',
+                    needsDcResult
+                      ? 'bg-orange-500/15 text-orange-800 ring-2 ring-orange-500/30 dark:text-orange-200'
+                      : 'border border-black/[0.07] bg-background/50 text-muted-foreground hover:text-foreground dark:border-white/[0.08]',
+                  )}
+                >
+                  Needs DC result{needsDcResultCount > 0 ? ` · ${needsDcResultCount}` : ''}
+                </button>
                 <CustomizeMenu prefs={prefs} update={updatePrefs} />
                 <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-black/[0.07] bg-background/40 p-0.5 dark:border-white/[0.08]">
                   {([
@@ -311,25 +355,29 @@ export function QueueView() {
                   <Skeleton key={i} className="h-40 rounded-2xl" />
                 ))}
               </div>
-            ) : !deals.length ? (
+            ) : !shownDeals.length ? (
               <div className={glass}>
                 <EmptyState
                   icon={<Inbox className="size-5" />}
-                  title={q ? `No deals match “${q}”` : scope === 'dead' ? 'No dead deals' : member ? `No deals for ${people.find((p) => p.id === member)?.name || 'this person'} here` : scope === 'needs_me' ? 'Nothing needs you right now' : 'No deals here yet'}
-                  body={q ? 'Try a last name, the last 6 of the VIN, or a deal number.' : scope === 'dead' ? 'Deals marked Dead from a deal’s More menu land here, and can be restored any time.' : member ? 'Pick “All members” to see everyone’s deals.' : scope === 'needs_me' ? 'New deals, offers and requests for info show up here the moment they happen.' : 'Start a deal from the Supra New Deal channel and it lands in this queue.'}
+                  title={needsDcResult ? 'No deals need a DealersCloud result' : dcRequested ? 'No deals waiting on DealersCloud entry' : q ? `No deals match “${q}”` : scope === 'dead' ? 'No dead deals' : member ? `No deals for ${people.find((p) => p.id === member)?.name || 'this person'} here` : scope === 'needs_me' ? 'Nothing needs you right now' : 'No deals here yet'}
+                  body={needsDcResult ? 'This filter only lists deals the desk has predicted and the FM has not recorded yet.' : dcRequested ? 'This tab only lists deals whose DealersCloud entry is still requested.' : q ? 'Try a last name, the last 6 of the VIN, or a deal number.' : scope === 'dead' ? 'Deals marked Dead from a deal’s More menu land here, and can be restored any time.' : member ? 'Pick “All members” to see everyone’s deals.' : scope === 'needs_me' ? 'New deals, offers and requests for info show up here the moment they happen.' : 'Start a deal from the Supra New Deal channel and it lands in this queue.'}
                   action={
-                    <Link href="/crm/deal-desk/new">
-                      <Button icon={<Plus className="size-4" />}>New deal</Button>
-                    </Link>
+                    needsDcResult || dcRequested ? (
+                      <Button variant="outline" onClick={() => { setNeedsDcResult(false); setDcRequested(false); }}>Show all in this tab</Button>
+                    ) : (
+                      <Link href="/crm/deal-desk/new">
+                        <Button icon={<Plus className="size-4" />}>New deal</Button>
+                      </Link>
+                    )
                   }
                 />
               </div>
             ) : scope === 'dead' ? (
-              <DeadList deals={deals} onRestored={() => reload()} />
+              <DeadList deals={shownDeals} onRestored={() => reload()} />
             ) : showBoard ? (
-              <ManagerCtx.Provider value={!!roles?.isManager}><Board deals={deals} sla={sla} flash={flash} meId={boot?.actor.id} isReviewer={roles?.isReviewer || roles?.isFm} isFm={roles?.isFm || roles?.isManager} prefs={prefs} update={updatePrefs} /></ManagerCtx.Provider>
+              <ManagerCtx.Provider value={!!roles?.isManager}><Board deals={shownDeals} sla={sla} flash={flash} meId={boot?.actor.id} isReviewer={roles?.isReviewer || roles?.isFm} isFm={roles?.isFm || roles?.isManager} prefs={prefs} update={updatePrefs} /></ManagerCtx.Provider>
             ) : (
-              <ManagerCtx.Provider value={!!roles?.isManager}><DealList deals={deals} sla={sla} flash={flash} meId={boot?.actor.id} isReviewer={roles?.isReviewer || roles?.isFm} isFm={roles?.isFm || roles?.isManager} prefs={prefs} /></ManagerCtx.Provider>
+              <ManagerCtx.Provider value={!!roles?.isManager}><DealList deals={shownDeals} sla={sla} flash={flash} meId={boot?.actor.id} isReviewer={roles?.isReviewer || roles?.isFm} isFm={roles?.isFm || roles?.isManager} prefs={prefs} /></ManagerCtx.Provider>
             )}
           </div>
         </>
@@ -732,7 +780,7 @@ const STAGE_HELP: Partial<Record<DealStage, string>> = {
 };
 
 /** Short "what happens next" line for each card. */
-function nextStep(d: DealSummary, meId?: string): string {
+function nextStep(d: DealSummary, meId?: string, purchaseContract = false): string {
   switch (d.stage) {
     case 'submitted':
       return 'Needs pickup';
@@ -743,7 +791,7 @@ function nextStep(d: DealSummary, meId?: string): string {
     case 'needs_info':
       return `Waiting on ${d.salesperson?.name?.split(' ')[0] || 'salesperson'}`;
     case 'structured':
-      return d.blockingFlags ? `Fix ${d.blockingFlags} blocking item${d.blockingFlags === 1 ? '' : 's'}` : d.purchaseType === 'cash' || d.selectedLender ? 'Ready to approve' : 'Choose a lender';
+      return d.blockingFlags ? `Fix ${d.blockingFlags} blocking item${d.blockingFlags === 1 ? '' : 's'}` : d.purchaseType === 'cash' || (purchaseContract && d.purchaseType === 'purchase_contract') || d.selectedLender ? 'Ready to approve' : 'Choose a lender';
     case 'ready_for_fi':
       return 'Ready to claim';
     case 'offered':
@@ -961,6 +1009,9 @@ const ACCENT: Record<string, string> = {
 };
 
 function QueueCard({ deal, sla, flashAt, meId, isReviewer, isFm, prefs = DEFAULT_PREFS }: { deal: DealSummary; sla?: Record<string, number>; flashAt?: number; meId?: string; isReviewer?: boolean; isFm?: boolean; prefs?: BoardPrefs }) {
+  const { boot } = useBootstrap();
+  const purchaseContract = readFeatures(boot).purchaseContract;
+  const tradeLabel = queueTradeLabel(deal);
   const now = useNow();
   const router = useRouter();
   const [busy, setBusy] = React.useState(false);
@@ -971,7 +1022,7 @@ function QueueCard({ deal, sla, flashAt, meId, isReviewer, isFm, prefs = DEFAULT
   const people = [deal.salesperson, deal.reviewer, deal.financeManager].filter(Boolean) as { name: string }[];
   const compact = prefs.density === 'compact';
   const href = `/crm/deal-desk/${deal.id}`;
-  const step = nextStep(deal, meId);
+  const step = nextStep(deal, meId, purchaseContract);
   const isManager = React.useContext(ManagerCtx);
   const canDelete = deal.stage === 'draft' && (isManager || (!!meId && (deal.createdBy?.id === meId || deal.salesperson?.id === meId)));
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -1042,8 +1093,14 @@ function QueueCard({ deal, sla, flashAt, meId, isReviewer, isFm, prefs = DEFAULT
             <div className="flex items-center gap-1.5">
               <span className="font-mono text-[11px] font-semibold text-muted-foreground">#{deal.dealNumber}</span>
               <SourceBadge source={deal.source} compact />
+              <CreditAppReceivedBadge deal={deal} />
+              <DupStockBadge show={deal.hasDuplicateStock} />
+              <DcStatusChip status={deal.dcHandoff?.status} />
+              <NeedsDcResultBadge pending={deal.outcomePending} />
               {deal.stockNumber && <span className="rounded bg-foreground/[0.06] px-1 font-mono text-[10px] text-muted-foreground">{deal.stockNumber}</span>}
               {deal.purchaseType === 'cash' && <span className="rounded bg-sky-500/15 px-1.5 text-[10px] font-semibold text-sky-600 dark:text-sky-300">CASH</span>}
+              {purchaseContract && deal.purchaseType === 'purchase_contract' && <span className="rounded bg-violet-500/15 px-1.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">CONTRACT</span>}
+              {tradeLabel && <span className="rounded bg-violet-500/15 px-1.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">{tradeLabel}</span>}
               {deal.outOfState && <span className="rounded bg-amber-500/15 px-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-300" title="Out-of-state buyer">OOS</span>}
               {deal.escalated && <ShieldAlert className="size-3.5 text-rose-500" aria-label="Escalated" />}
               {deal.blockingFlags > 0 && (
@@ -1059,6 +1116,8 @@ function QueueCard({ deal, sla, flashAt, meId, isReviewer, isFm, prefs = DEFAULT
               {deal.vehicleLabel || 'Vehicle not set'}
               {compact && prefs.show.amount && deal.amountFinanced != null && <span className="font-semibold text-foreground"> · {money(deal.amountFinanced)}</span>}
             </div>
+            <AutoAdvanceChip auto={deal.autoAdvance} className="mt-1.5" />
+            <MissingChecklist deal={deal} className="mt-1.5" />
           </div>
           {!compact && prefs.show.readiness && deal.readiness != null && <ReadinessRing value={deal.readiness} size={38} />}
         </div>
@@ -1173,11 +1232,17 @@ function DeadRow({ d, onRestored }: { d: DealSummary; onRestored: () => void }) 
         <Link href={`/crm/deal-desk/${d.id}`} className="min-w-0 hover:underline">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs text-muted-foreground">#{d.dealNumber}</span>
+            <SourceBadge source={d.source} compact />
+            <CreditAppReceivedBadge deal={d} />
+            <DupStockBadge show={d.hasDuplicateStock} />
+            <DcStatusChip status={d.dcHandoff?.status} />
+            <NeedsDcResultBadge pending={d.outcomePending} />
             <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">Dead</span>
             <span className="text-[11px] text-muted-foreground">was {STAGE_META[d.stage]?.label || d.stage}</span>
           </div>
           <div className="mt-1 truncate font-semibold">{d.customerName || 'Unnamed customer'}</div>
           <div className="truncate text-sm text-muted-foreground">{d.vehicleLabel || 'No vehicle yet'}{d.salesperson?.name ? ` · ${d.salesperson.name}` : ''}</div>
+          <MissingChecklist deal={d} className="mt-1.5" />
         </Link>
         <Button size="sm" variant={confirm ? 'primary' : 'outline'} loading={busy} onClick={restore}>
           {confirm ? 'Restore?' : 'Restore'}
@@ -1245,14 +1310,24 @@ function ListRow({ d, sla, flashAt }: { d: DealSummary; sla?: Record<string, num
     >
       <td className="px-5 py-3">
         <div className="font-mono text-xs font-semibold">#{d.dealNumber}{d.stockNumber && <span className="ml-1.5 font-normal text-muted-foreground">{d.stockNumber}</span>}</div>
-        <SourceBadge source={d.source} />
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <SourceBadge source={d.source} />
+          <CreditAppReceivedBadge deal={d} />
+          <DupStockBadge show={d.hasDuplicateStock} />
+          <DcStatusChip status={d.dcHandoff?.status} />
+          <NeedsDcResultBadge pending={d.outcomePending} />
+        </div>
       </td>
       <td className="max-w-[18rem] px-3 py-3">
         <div className="truncate font-medium">{d.customerName}</div>
         <div className="truncate text-xs text-muted-foreground">{d.vehicleLabel || '—'}</div>
+        <MissingChecklist deal={d} className="mt-1" />
       </td>
       <td className="px-3 py-3">
-        <StageBadge stage={d.stage} />
+        <div className="flex flex-col items-start gap-1">
+          <StageBadge stage={d.stage} />
+          <AutoAdvanceChip auto={d.autoAdvance} className="max-w-[16rem]" />
+        </div>
       </td>
       <td className="px-3 py-3">
         {d.stage === 'offered' ? <OfferCountdown expiresAt={d.offer?.expiresAt} offeredAt={d.offer?.offeredAt} /> : ['signed', 'funded', 'cancelled'].includes(d.stage) ? <span className="text-xs text-muted-foreground">—</span> : <SlaTimer stage={d.stage} enteredAt={d.stageEnteredAt} sla={sla} />}

@@ -10,11 +10,20 @@ import type {
   DealDeskSettings,
   DeclineReason,
   FmPresence,
+  FmNote,
   Lender,
+  LenderRule,
+  LenderRuleHistoryEntry,
   Person,
   QueueMetrics,
   QuoteResult,
   RateGuide,
+  StockCheckResult,
+  DcHandoff,
+  DcHandoffListItem,
+  DcHandoffStatus,
+  DealersCloudRef,
+  AutoAdvance,
 } from './types';
 
 export interface DealPayload {
@@ -23,6 +32,8 @@ export interface DealPayload {
   coBuyer?: Record<string, unknown>;
   vehicle?: Record<string, unknown>;
   tradeIn?: Record<string, unknown>;
+  /** Sent only while bootstrap `features.multiTrade` is on. Replaces the list. */
+  trades?: Record<string, unknown>[];
   fourSquare?: Record<string, unknown>;
   creditApp?: Record<string, unknown>;
   /** Working / Deposit: amount, method, note; received:true records who/when */
@@ -49,7 +60,22 @@ export const dealDeskApi = {
 
   listDeals: (params: { scope?: DealScope; stage?: string; source?: string; stock?: string; member?: string; q?: string; limit?: number; page?: number }, signal?: AbortSignal) =>
     request<{ deals: DealSummary[]; total: number; page: number; limit: number }>(`/deals${qs(params)}`, { signal }),
+  /** Other deals on this stock number. `excludeDealId` while editing so a deal doesn't match itself. */
+  stockCheck: (params: { stockNumber: string; excludeDealId?: string }, signal?: AbortSignal) =>
+    request<StockCheckResult>(`/deals/stock-check${qs(params)}`, { signal }),
   getDeal: (id: string) => request<DealBundle>(`/deals/${id}`),
+  /** Resolves a deal number for /crm/deal-desk/n/:dealNumber. */
+  dealByNumber: (dealNumber: string | number) => request<{ id: string }>(`/deals/by-number/${encodeURIComponent(String(dealNumber))}`),
+  /** Ask someone to type this deal into DealersCloud. 404 means the flag is off. */
+  requestDcHandoff: (id: string) => request<{ dcHandoff: DcHandoff; entrySheet?: string }>(`/deals/${id}/dc-handoff`, { body: {} }),
+  listDcHandoffs: (status: DcHandoffStatus, signal?: AbortSignal) =>
+    request<{ handoffs: DcHandoffListItem[] }>(`/dc-handoffs${qs({ status })}`, { signal }),
+  updateDcHandoff: (id: string, body: { status: 'entered'; dcDealId: string; dcUrl: string; note?: string } | { status: 'failed'; note: string }) =>
+    request<{ dcHandoff: DcHandoff; entrySheet?: string; dealersCloud?: DealersCloudRef }>(`/deals/${id}/dc-handoff`, { method: 'PATCH', body }),
+  /** Same shape as `autoAdvance` plus minReadiness. A 404 means the desk should hide it. */
+  getAutoAdvance: (id: string) => request<AutoAdvance & { minReadiness?: number; autoAdvance?: AutoAdvance; deal?: DealDetail }>(`/deals/${id}/auto-advance`),
+  pauseAutoAdvance: (id: string) => request<AutoAdvance & { minReadiness?: number; autoAdvance?: AutoAdvance; deal?: DealDetail }>(`/deals/${id}/auto-advance/pause`, { body: {} }),
+  resumeAutoAdvance: (id: string) => request<AutoAdvance & { minReadiness?: number; autoAdvance?: AutoAdvance; deal?: DealDetail }>(`/deals/${id}/auto-advance/resume`, { body: {} }),
   createDeal: (body: DealPayload) => request<{ deal: DealDetail }>('/deals', { body }),
   startFromLead: (leadId: string) => request<{ deal: DealDetail; reused: boolean; permissions: DealPermissions }>(`/deals/from-lead/${encodeURIComponent(leadId)}`, { body: {} }),
   updateDeal: (id: string, body: DealPayload) => request<{ deal: DealDetail }>(`/deals/${id}`, { method: 'PATCH', body }),
@@ -82,10 +108,17 @@ export const dealDeskApi = {
   assign: (id: string, role: 'fm' | 'reviewer' | 'salesperson', userId: string, note?: string) =>
     request<{ deal: DealDetail; permissions: DealPermissions }>(`/deals/${id}/assign`, { body: { role, userId, note } }),
   selectLender: (id: string, pick: { lenderId?: string; name?: string; note?: string; clear?: boolean }) => request<{ deal: DealDetail }>(`/deals/${id}/select-lender`, { body: pick }),
+  /** What the desk predicted, and every DealersCloud result recorded for this deal. `{enabled:false}` when the flag is off. */
+  getOutcome: (id: string) => request<Record<string, unknown>>(`/deals/${id}/outcome`),
+  /** Appends a version. `source` is always `fm` from this desk. */
+  saveOutcome: (id: string, body: Record<string, unknown>) => request<Record<string, unknown>>(`/deals/${id}/outcome`, { body }),
+  approvalAccuracy: (params: { from?: string; to?: string; lenderId?: string }) => request<Record<string, unknown>>(`/approval-accuracy${qs(params)}`),
+  approvalAccuracySummary: (range = 'week') => request<Record<string, unknown>>(`/approval-accuracy/summary${qs({ range })}`),
+  lenderTrackRecord: () => request<Record<string, unknown>>('/lenders/track-record'),
   backStep: (id: string, reason: string) => request<{ deal: DealDetail; permissions: DealPermissions }>(`/deals/${id}/back`, { body: { reason } }),
   /** Fetches the PDF with the Bearer token and saves/opens it. */
   downloadSummary: (id: string, dealNumber: number, open = false) => downloadSummaryPdf(id, dealNumber, open),
-  quote: (body: Record<string, number | string | undefined>, signal?: AbortSignal) => request<QuoteResult>('/quote', { body, signal }),
+  quote: (body: Record<string, number | string | boolean | undefined>, signal?: AbortSignal) => request<QuoteResult>('/quote', { body, signal }),
   rateGuide: () => request<RateGuide>('/rate-guide'),
 
   uploadDocument: (id: string, file: File, kind: string, onProgress?: (pct: number) => void) =>
@@ -108,6 +141,25 @@ export const dealDeskApi = {
   updateLender: (id: string, body: Partial<Lender>) => request<{ lender: Lender }>(`/lenders/${id}`, { method: 'PUT', body }),
   deleteLender: (id: string) => request<null>(`/lenders/${id}`, { method: 'DELETE' }),
   importPartnerLenders: () => request<{ added: number; updated: number; total: number; lenders: Lender[] }>('/lenders/import-partners', { body: {} }),
+
+  listLenderRules: (params?: { needsReview?: boolean }) =>
+    request<{ rules: LenderRule[]; canApprove?: boolean }>(`/lender-rules${qs(params?.needsReview ? { needsReview: 'true' } : {})}`),
+  /** Clears the needs-review flag after someone has looked at the rule. */
+  clearLenderRuleReview: (ruleId: string) => request<{ rule?: LenderRule }>(`/lender-rules/${ruleId}/review-clear`, { body: {} }),
+  getLenderRule: (ruleId: string) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}`),
+  proposeLenderRule: (body: Record<string, unknown>) => request<{ rule: LenderRule }>('/lender-rules/proposals', { body }),
+  updateLenderRule: (ruleId: string, body: Record<string, unknown>) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}`, { method: 'PATCH', body }),
+  approveLenderRule: (ruleId: string, reason?: string) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}/approve`, { body: reason ? { reason } : {} }),
+  rejectLenderRule: (ruleId: string, reason: string) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}/reject`, { body: { reason } }),
+  expireLenderRule: (ruleId: string, reason: string) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}/expire`, { body: { reason } }),
+  verifyLenderRule: (ruleId: string, reason?: string) => request<{ rule: LenderRule }>(`/lender-rules/${ruleId}/verify`, { body: reason ? { reason } : {} }),
+  lenderRuleHistory: (ruleId: string) => request<{ history: LenderRuleHistoryEntry[] }>(`/lender-rules/${ruleId}/history`),
+  deleteLenderRule: (ruleId: string) => request<{ rule?: LenderRule } | null>(`/lender-rules/${ruleId}`, { method: 'DELETE' }),
+
+  listLenderNotes: (lenderId?: string) => request<{ notes: FmNote[] }>(`/lender-notes${qs({ lenderId })}`),
+  createLenderNote: (body: { lenderId: string; text: string; tags?: string[] }) => request<{ note: FmNote }>('/lender-notes', { body }),
+  updateLenderNote: (noteId: string, body: { text?: string; tags?: string[] }) => request<{ note: FmNote }>(`/lender-notes/${noteId}`, { method: 'PATCH', body }),
+  deleteLenderNote: (noteId: string) => request<null>(`/lender-notes/${noteId}`, { method: 'DELETE' }),
 };
 
 /**

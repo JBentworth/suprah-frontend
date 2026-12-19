@@ -2,11 +2,31 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Globe, MessageSquareText, LayoutGrid, Timer, AlertTriangle, ShieldAlert, FileText, RotateCw, Flame } from 'lucide-react';
+import { Globe, MessageSquareText, LayoutGrid, ClipboardList, Timer, AlertTriangle, ShieldAlert, FileText, RotateCw, Flame } from 'lucide-react';
 import { Pill, Avatar } from './ui';
+import { DupStockBadge } from './DuplicateStockWarning';
+import { AutoAdvanceChip } from './AutoAdvance';
 import { useNow } from '@/lib/deal-desk/hooks';
 import { STAGE_META, SLA_TONE, slaState, clock, money, cn } from '@/lib/deal-desk/format';
-import type { DealStage, DealSummary, DealSource } from '@/lib/deal-desk/types';
+import { creditAppReceivedVisible, missingDealItems, type DealGapInput, type GapItem } from '@/lib/deal-desk/missing';
+import { dcStatusLabel } from '@/lib/deal-desk/dcHandoff';
+import { trackRecordLine } from '@/lib/deal-desk/approvalAccuracy';
+import type { LenderTrackRecord } from '@/lib/deal-desk/types';
+import type { DealStage, DealSummary } from '@/lib/deal-desk/types';
+
+const DC_TONE: Record<string, string> = {
+  requested: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+  entered: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200',
+  failed: 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200',
+};
+
+/** Requested / Entered / Failed. Pass `prefix={false}` on the deal itself. */
+export function DcStatusChip({ status, className, prefix = 'DC' }: { status?: string | null; className?: string; prefix?: string | false }) {
+  const label = dcStatusLabel(status);
+  if (!label) return null;
+  const key = (status || '').trim().toLowerCase();
+  return <Pill className={cn(DC_TONE[key] || 'border-border bg-muted text-muted-foreground', className)}>{prefix ? `${prefix} ${label}` : label}</Pill>;
+}
 
 export function StageBadge({ stage, className }: { stage: DealStage; className?: string }) {
   const m = STAGE_META[stage];
@@ -18,18 +38,91 @@ export function StageBadge({ stage, className }: { stage: DealStage; className?:
   );
 }
 
-export function SourceBadge({ source, compact }: { source: DealSource; compact?: boolean }) {
-  const map = {
-    supra: { icon: MessageSquareText, label: 'Supra', cls: 'text-primary' },
-    web: { icon: Globe, label: 'Website', cls: 'text-sky-600 dark:text-sky-400' },
-    crm: { icon: LayoutGrid, label: 'CRM', cls: 'text-violet-600 dark:text-violet-400' },
-  }[source];
+const SOURCE_META: Record<string, { icon: typeof Globe; label: string; cls: string }> = {
+  supra: { icon: MessageSquareText, label: 'Supra', cls: 'text-primary' },
+  web: { icon: Globe, label: 'Website', cls: 'text-sky-600 dark:text-sky-400' },
+  crm: { icon: LayoutGrid, label: 'CRM', cls: 'text-violet-600 dark:text-violet-400' },
+  dealerscloud: { icon: ClipboardList, label: 'DealersCloud', cls: 'text-emerald-700 dark:text-emerald-300' },
+};
+
+export function SourceBadge({ source, compact }: { source?: string | null; compact?: boolean }) {
+  const key = (source || '').toLowerCase().replace(/[\s_-]+/g, '');
+  const map = SOURCE_META[key] || {
+    icon: LayoutGrid,
+    label: source?.trim() || 'Deal',
+    cls: 'text-muted-foreground',
+  };
   const Icon = map.icon;
   return (
     <span className={cn('inline-flex items-center gap-1 text-[11px] font-medium', map.cls)} title={`Source: ${map.label}`}>
       <Icon className="size-3.5" />
       {!compact && map.label}
     </span>
+  );
+}
+
+/** Queue badge while the FM still owes a DealersCloud result. */
+export function NeedsDcResultBadge({ pending }: { pending?: boolean | null }) {
+  if (pending !== true) return null;
+  return (
+    <span className="inline-flex items-center rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800 dark:text-orange-200">
+      Needs DC result
+    </span>
+  );
+}
+
+/** Ranked-lender line. Hidden when the row has no track record (flag off). */
+export function TrackRecordNote({ record }: { record?: LenderTrackRecord | null }) {
+  const line = trackRecordLine(record);
+  if (!line) return null;
+  const thin = line === 'Not enough history yet';
+  return <p className={cn('mt-1 text-[11px]', thin ? 'text-muted-foreground' : 'text-foreground/80')}>{line}</p>;
+}
+
+/** Shown when a credit application already arrived with the deal. */
+export function CreditAppReceivedBadge({ deal }: { deal: DealGapInput }) {
+  if (!creditAppReceivedVisible(deal)) return null;
+  return (
+    <span data-testid="credit-app-received" className="inline-flex items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+      Credit app received
+    </span>
+  );
+}
+
+function GapChips({ items }: { items: GapItem[] }) {
+  return (
+    <>
+      {items.map((item) => (
+        <span key={item.label} className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">
+          {item.label}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Compact list of gaps that still block submit or F&I. */
+export function MissingChecklist({ deal, className }: { deal: DealGapInput; className?: string }) {
+  const items = missingDealItems(deal);
+  if (!items?.length) return null;
+  const beforeFi = items.filter((item) => item.blocksFi);
+  const other = items.filter((item) => !item.blocksFi);
+  const label = [...beforeFi, ...other].map((item) => item.label).join(', ');
+  return (
+    <div data-testid="missing-checklist" className={cn('flex flex-wrap items-center gap-1', className)} aria-label={`Missing: ${label}`}>
+      {beforeFi.length > 0 && (
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Needed before F&I</span>
+          <GapChips items={beforeFi} />
+        </>
+      )}
+      {other.length > 0 && (
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Missing</span>
+          <GapChips items={other} />
+        </>
+      )}
+    </div>
   );
 }
 
@@ -166,10 +259,15 @@ export function DealCard({ deal, sla, flashAt, meId, compact }: { deal: DealSumm
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-[11px] font-semibold text-muted-foreground">#{deal.dealNumber}</span>
             <SourceBadge source={deal.source} compact />
+            <CreditAppReceivedBadge deal={deal} />
+            <DupStockBadge show={deal.hasDuplicateStock} />
+            <DcStatusChip status={deal.dcHandoff?.status} />
             {deal.escalated && <ShieldAlert className="size-3.5 text-rose-500" aria-label="Escalated" />}
           </div>
           <div className="mt-0.5 truncate text-sm font-semibold group-hover:text-primary">{deal.customerName}</div>
           <div className="truncate text-xs text-muted-foreground">{deal.vehicleLabel || 'Vehicle not set'}</div>
+          <AutoAdvanceChip auto={deal.autoAdvance} className="mt-1.5" />
+          <MissingChecklist deal={deal} className="mt-1" />
         </div>
         {deal.readiness != null && <ReadinessRing value={deal.readiness} size={36} />}
       </div>

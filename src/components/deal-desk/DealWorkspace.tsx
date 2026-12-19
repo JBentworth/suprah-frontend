@@ -19,13 +19,21 @@ import {
 } from 'lucide-react';
 import { Button, Card, CardHeader, Kicker, Modal, Textarea, Tabs, Avatar, Pill, Skeleton, ErrorBanner, Checkbox, LiveDot, Menu, Input, Segmented } from './ui';
 import { DealMeetingLink } from './DealMeetingLink';
+import { DcHandoffPanel } from './DcHandoffPanel';
+import { OutcomeCard } from './OutcomeCard';
 import { Linkify } from './Linkify';
-import { StageBadge, SourceBadge, SlaTimer, OfferCountdown, ReadinessRing, FitPill } from './parts';
+import { StageBadge, SourceBadge, CreditAppReceivedBadge, MissingChecklist, SlaTimer, OfferCountdown, ReadinessRing, FitPill, TrackRecordNote } from './parts';
+import { DuplicateStockWarning } from './DuplicateStockWarning';
+import { AutoAdvanceHeaderControls, AutoAdvanceScope, DealAutoSections } from './AutoAdvance';
 import { DocumentsPanel } from './DocumentsPanel';
 import { ThreadPanel } from './ThreadPanel';
 import { useDeal, useBootstrap, toast } from '@/lib/deal-desk/hooks';
 import { dealDeskApi } from '@/lib/deal-desk/api';
 import { STEPPER, STAGE_META, money, duration, shortTime, cn } from '@/lib/deal-desk/format';
+import { stageGateFailure } from '@/lib/deal-desk/missing';
+import { doesntQualifyList, eligibilityStatus, lenderReasonLine } from '@/lib/deal-desk/lenderRules';
+import { LenderEligibilityBlock, UnknownChip } from './LenderEligibility';
+import { readFeatures, summaryTradeLines, type TradeLine, type TradeTotals } from '@/lib/deal-desk/trades';
 import type { DealDetail, DealEvent, DealPermissions, DealStage, LenderMatch, Person } from '@/lib/deal-desk/types';
 
 type Tab = 'overview' | 'numbers' | 'documents' | 'timeline' | 'log' | 'thread';
@@ -70,8 +78,11 @@ export function DealWorkspace({ id }: { id: string }) {
     if (d) setDeal(d);
     reload();
   };
+  const features = readFeatures(boot);
+  const contractMode = features.purchaseContract && (deal.fourSquare?.purchaseType || deal.purchaseType) === 'purchase_contract';
 
   return (
+    <AutoAdvanceScope deal={deal} onDeal={refresh}>
     <div className="mx-auto w-full max-w-[1500px] px-3 pb-24 sm:px-6">
       <Header deal={deal} sla={sla} perms={permissions} />
       <NextStep
@@ -85,15 +96,18 @@ export function DealWorkspace({ id }: { id: string }) {
         goNumbers={() => setTab('numbers')}
         manual={(boot?.settings.assignmentMode || 'manual') === 'manual'}
       />
+      <DcHandoffPanel deal={deal} onDeal={refresh} />
+      <OutcomeCard deal={deal} onDeal={refresh} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0">
+          <DealAutoSections deal={deal} />
           <Tabs
             value={tab}
             onChange={setTab}
             tabs={[
               { value: 'overview', label: 'Deal', icon: <User className="size-4" /> },
-              { value: 'numbers', label: deal.fourSquare?.purchaseType === 'cash' ? 'Numbers' : 'Numbers & lenders', icon: <BarChart3 className="size-4" />, badge: deal.lenderMatches.filter((m) => m.fit !== 'fail').length || undefined },
+              { value: 'numbers', label: deal.fourSquare?.purchaseType === 'cash' || contractMode ? 'Numbers' : 'Numbers & lenders', icon: <BarChart3 className="size-4" />, badge: contractMode || deal.fourSquare?.purchaseType === 'cash' ? undefined : deal.lenderMatches.filter((m) => m.fit !== 'fail').length || undefined },
               { value: 'documents', label: 'Documents', icon: <FileStack className="size-4" />, badge: deal.documents.length },
               { value: 'timeline', label: 'Timeline', icon: <History className="size-4" /> },
               { value: 'log', label: 'Log', icon: <ScrollText className="size-4" />, badge: events.filter((e) => e.action === 'edited').length || undefined },
@@ -105,7 +119,7 @@ export function DealWorkspace({ id }: { id: string }) {
           {tab === 'numbers' && <Numbers deal={deal} perms={permissions} onDeal={refresh} />}
           {tab === 'documents' && (
             <Card className="p-4 sm:p-5">
-              <DocumentsPanel dealId={deal.id} documents={deal.documents} canUpload={permissions.uploadDocs} canDelete={permissions.edit} onChange={setDeal} cash={deal.fourSquare?.purchaseType === 'cash'} />
+              <DocumentsPanel dealId={deal.id} documents={deal.documents} canUpload={permissions.uploadDocs} canDelete={permissions.edit} onChange={setDeal} cash={deal.fourSquare?.purchaseType === 'cash'} requiredKinds={contractMode ? features.purchaseContractDocuments : undefined} />
             </Card>
           )}
           {tab === 'timeline' && <Timeline deal={deal} events={events} sla={sla} />}
@@ -124,12 +138,15 @@ export function DealWorkspace({ id }: { id: string }) {
 
       <DealModals deal={deal} perms={permissions} modal={modal} setModal={setModal} assignRole={assignRole} setAssignRole={setAssignRole} onDeal={refresh} />
     </div>
+    </AutoAdvanceScope>
   );
 }
 
 /* ───────────────────────── header & progress ───────────────────────── */
 
 function Header({ deal, sla, perms }: { deal: DealDetail; sla?: Record<string, number>; perms: DealPermissions }) {
+  const { boot } = useBootstrap();
+  const contractMode = readFeatures(boot).purchaseContract && (deal.fourSquare?.purchaseType || deal.purchaseType) === 'purchase_contract';
   const reached = new Set(deal.stageHistory.map((h) => h.stage));
   // position of each stage on the progress bar (follows STEPPER in format.ts)
   const map: Record<string, number> = { submitted: 0, picked_up: 1, processing: 1, needs_info: 1, structured: 2, ready_for_fi: 3, offered: 3, working: 4, in_fi: 5, signed: 6, funded: 7 };
@@ -158,14 +175,17 @@ function Header({ deal, sla, perms }: { deal: DealDetail; sla?: Record<string, n
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm font-semibold text-muted-foreground">#{deal.dealNumber}</span>
             <SourceBadge source={deal.source} />
+            <CreditAppReceivedBadge deal={deal} />
             {deal.dead && <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300"><Archive className="size-3" />Dead</span>}
             <StageBadge stage={deal.stage} />
             {deal.stage === 'offered' ? <OfferCountdown expiresAt={deal.offer?.expiresAt} offeredAt={deal.offer?.offeredAt} /> : !deal.dead && !['signed', 'funded', 'cancelled', 'draft'].includes(deal.stage) && <SlaTimer stage={deal.stage} enteredAt={deal.stageEnteredAt} sla={sla} showTarget />}
             {deal.escalated && <Pill className="border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"><ShieldAlert className="size-3" />Escalated</Pill>}
             {deal.depositRequested && <Pill className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"><BadgeDollarSign className="size-3" />Wants deposit</Pill>}
             {deal.fourSquare?.purchaseType === 'cash' && <Pill className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"><Wallet className="size-3" />Cash deal</Pill>}
+            {contractMode && <Pill className="border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300"><ScrollText className="size-3" />Purchase contract</Pill>}
             {deal.worksheet?.outOfState && <Pill className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300">Out of state{deal.customer.address?.state ? ` · ${deal.customer.address.state}` : ''}</Pill>}
             {deal.worksheet?.deliveryToday && <Pill className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"><Check className="size-3" />Delivery today</Pill>}
+            <AutoAdvanceHeaderControls />
           </div>
           <h1 className="mt-1.5 truncate text-2xl font-bold tracking-tight sm:text-3xl">{deal.customerName}</h1>
           <p className="truncate text-sm text-muted-foreground">
@@ -173,6 +193,8 @@ function Header({ deal, sla, perms }: { deal: DealDetail; sla?: Record<string, n
             {deal.vehicle.color && ` · ${deal.vehicle.color}`}
             {deal.vehicle.vin && <span className="ml-2 font-mono text-xs">{deal.vehicle.vin}</span>}
           </p>
+          <MissingChecklist deal={deal} className="mt-2" />
+          <DuplicateStockWarning className="mt-2 max-w-3xl" stockNumber={deal.vehicle?.stockNumber || deal.stockNumber} hits={deal.duplicateStock} excludeDealId={deal.id} />
         </div>
         <div className="flex items-center gap-3 sm:gap-4">
           {deal.fourSquare?.purchaseType === 'cash' ? (
@@ -180,6 +202,12 @@ function Header({ deal, sla, perms }: { deal: DealDetail; sla?: Record<string, n
               <Kicker>Balance due</Kicker>
               <div className="text-2xl font-bold tabular-nums">{deal.analysis ? money(deal.analysis.amountFinanced) : '—'}</div>
               <div className="text-xs text-muted-foreground">Cash deal{deal.fourSquare.downPaymentMethod ? ` · ${deal.fourSquare.downPaymentMethod.replace(/_/g, ' ')}` : ''}</div>
+            </div>
+          ) : contractMode ? (
+            <div className="text-right">
+              <Kicker>Contract payment</Kicker>
+              <div className="text-2xl font-bold tabular-nums">{deal.contract?.monthlyPayment != null ? money(deal.contract.monthlyPayment) : deal.analysis?.estPayment != null ? money(deal.analysis.estPayment) : '—'}<span className="text-xs font-medium text-muted-foreground">/mo</span></div>
+              <div className="max-w-[14rem] truncate text-xs text-muted-foreground">{deal.contract?.rate != null ? `${deal.contract.rate}%` : 'Rate —'} · {deal.contract?.term != null ? `${deal.contract.term} mo` : 'Term —'} · {money(deal.contract?.amountFinanced ?? deal.analysis?.amountFinanced)} financed</div>
             </div>
           ) : (
           <div className="text-right">
@@ -225,7 +253,7 @@ function Header({ deal, sla, perms }: { deal: DealDetail; sla?: Record<string, n
 
 /* ───────────────────────── next step (guidance + actions) ───────────────────────── */
 
-type Act = { key: string; label: string; icon: React.ReactNode; variant?: 'primary' | 'success' | 'outline' | 'warn'; run?: () => Promise<{ deal: DealDetail }>; ok?: string; onClick?: () => void; href?: string };
+type Act = { key: string; label: string; icon: React.ReactNode; variant?: 'primary' | 'success' | 'outline' | 'warn'; gate?: boolean; run?: () => Promise<{ deal: DealDetail }>; ok?: string; onClick?: () => void; href?: string };
 
 function NextStep({
   deal, perms, meId, progress, onDeal, openModal, openAssign, goNumbers, manual,
@@ -233,9 +261,13 @@ function NextStep({
   deal: DealDetail; perms: DealPermissions; meId?: string; progress: string | null;
   onDeal: (d?: DealDetail) => void; openModal: (m: ModalKind) => void; openAssign: (r: AssignRole) => void; goNumbers: () => void; manual: boolean;
 }) {
+  const { boot } = useBootstrap();
   const cash = deal.fourSquare?.purchaseType === 'cash';
+  const contractMode = readFeatures(boot).purchaseContract && (deal.fourSquare?.purchaseType || deal.purchaseType) === 'purchase_contract';
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [blocked, setBlocked] = React.useState<{ title: string; body?: string } | null>(null);
   const blocking = (deal.analysis?.flags || []).filter((f) => f.level === 'block');
+  React.useEffect(() => { setBlocked(null); }, [deal.id, deal.stage]);
   const run = async (a: Act) => {
     if (a.onClick) return a.onClick();
     if (!a.run) return;
@@ -243,9 +275,16 @@ function NextStep({
     try {
       const res = await a.run();
       onDeal(res.deal);
+      setBlocked(null);
       if (a.ok) toast({ title: a.ok, tone: 'success' }, 3000);
     } catch (e: any) {
-      toast({ title: 'That didn’t work', body: e.message, tone: 'error' }, 8000);
+      const gate = a.gate ? stageGateFailure(a.key, e) : null;
+      if (gate) {
+        setBlocked(gate);
+        toast({ title: gate.title, body: gate.body, tone: 'warn' }, 12000);
+      } else {
+        toast({ title: 'That didn’t work', body: e.message, tone: 'error' }, 8000);
+      }
     } finally {
       setBusy(null);
     }
@@ -293,7 +332,7 @@ function NextStep({
     case 'picked_up':
       title = perms.analyze ? 'Run the Deal Builder' : `${deal.reviewer?.name || 'The desk'} is reviewing the deal`;
       body = perms.analyze ? 'It reads the documents, works out LTV / DTI / PTI and prices every partner lender from its rate sheet. Takes a few seconds.' : 'Next it gets priced with every lender.';
-      if (perms.analyze) main.push({ key: 'analyze', label: deal.analysis ? 'Re-run Deal Builder' : 'Run Deal Builder', icon: <Bot className="size-4" />, run: () => dealDeskApi.analyze(deal.id) });
+      if (perms.analyze) main.push({ key: 'analyze', label: deal.analysis ? 'Re-run Deal Builder' : 'Run Deal Builder', icon: <Bot className="size-4" />, gate: true, run: () => dealDeskApi.analyze(deal.id) });
       break;
     case 'processing': {
       tone = 'violet';
@@ -324,6 +363,10 @@ function NextStep({
       if (cash) {
         title = 'Cash deal — ready to approve';
         body = `Balance due ${money(deal.analysis?.amountFinanced)}. No lender needed.${blocking.length ? ` ${blocking.length} blocking item${blocking.length === 1 ? '' : 's'} to clear first.` : ''}`;
+      } else if (contractMode) {
+        const recorded = deal.contract;
+        title = 'Purchase contract — ready to approve';
+        body = `${recorded?.rate != null ? `${recorded.rate}%` : 'Rate not set'} for ${recorded?.term != null ? `${recorded.term} months` : 'an open term'} — ${recorded?.monthlyPayment != null ? `${money(recorded.monthlyPayment)}/mo` : 'payment not set'}. Amount financed ${money(recorded?.amountFinanced ?? deal.analysis?.amountFinanced)}. No outside lender.`;
       } else if (!deal.selectedLender) {
         title = fits ? `${fits} lender${fits === 1 ? '' : 's'} fit — choose one` : 'No lender fits as structured';
         body = fits ? 'Compare them in Numbers & lenders, pick the best, then approve for F&I.' : 'Change the structure (down payment, term, products) or request info from the salesperson.';
@@ -334,7 +377,7 @@ function NextStep({
       }
       if (perms.approve)
         main.push({
-          key: 'approve', label: 'Approve for F&I', icon: <Rocket className="size-4" />, variant: deal.selectedLender || cash ? 'success' : 'outline',
+          key: 'approve', label: 'Approve for F&I', icon: <Rocket className="size-4" />, variant: deal.selectedLender || cash || contractMode ? 'success' : 'outline', gate: true,
           onClick: blocking.length ? () => openModal('approve') : undefined,
           run: blocking.length ? undefined : () => dealDeskApi.approve(deal.id), ok: 'Approved — finding a Finance Manager',
         });
@@ -355,7 +398,7 @@ function NextStep({
         ? `${money(dep.amount)} deposit${dep.method ? ` by ${DEPOSIT_METHOD[dep.method] || dep.method}` : ''}${got ? ` · received${dep.receivedBy?.name ? ` by ${dep.receivedBy.name}` : ''}` : ' · not received yet'}.${dep.note ? ` ${dep.note}` : ''}`
         : mineFi ? 'Work the deal with the customer and record the deposit. Start F&I when it’s in.' : 'No deposit recorded yet.';
       if (perms.edit) main.push({ key: 'deposit', label: dep?.amount ? 'Update deposit' : 'Record deposit', icon: <Wallet className="size-4" />, variant: got ? 'outline' : 'primary', onClick: () => openModal('deposit') });
-      if (perms.startFi) main.push({ key: 'startFi', label: 'Start F&I', icon: <ArrowRight className="size-4" />, variant: got ? 'success' : 'outline', run: () => dealDeskApi.startFi(deal.id), ok: 'In F&I' });
+      if (perms.startFi) main.push({ key: 'startFi', label: 'Start F&I', icon: <ArrowRight className="size-4" />, variant: got ? 'success' : 'outline', gate: true, run: () => dealDeskApi.startFi(deal.id), ok: 'In F&I' });
       break;
     }
     case 'ready_for_fi':
@@ -417,7 +460,7 @@ function NextStep({
   /* everything else → More */
   const more: Parameters<typeof Menu>[0]['items'] = [];
   if (perms.edit && !main.some((m) => m.href)) more.push({ label: 'Edit deal', icon: <Pencil />, hint: 'Opens the worksheet steps', onClick: () => (window.location.href = `/crm/deal-desk/new?edit=${deal.id}`) });
-  if (perms.analyze && deal.stage === 'structured') more.push({ label: 'Re-run Deal Builder', icon: <Bot />, onClick: () => run({ key: 'analyze', label: '', icon: null, run: () => dealDeskApi.analyze(deal.id) }) });
+  if (perms.analyze && deal.stage === 'structured') more.push({ label: 'Re-run Deal Builder', icon: <Bot />, onClick: () => run({ key: 'analyze', label: '', icon: null, gate: true, run: () => dealDeskApi.analyze(deal.id) }) });
   if (perms.requestInfo) more.push({ label: 'Request info', icon: <MessageCircleQuestion />, hint: 'Sends it back to the salesperson', onClick: () => openModal('info') });
   if (perms.back && perms.backTo) more.push({ label: `Back a step`, icon: <StepBack />, hint: `Return to “${STAGE_NAME[perms.backTo] || perms.backTo}” to fix something`, onClick: () => openModal('back') });
   if (perms.assignFm || perms.assignReviewer || perms.assignSalesperson) more.push('divider');
@@ -476,6 +519,12 @@ function NextStep({
             <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Next step</div>
             <div className="text-base font-semibold sm:text-lg">{title}</div>
             {body && <div className="mt-0.5 text-sm text-muted-foreground">{body}</div>}
+            {blocked && (
+              <div role="alert" className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-sm text-amber-950 dark:text-amber-50">
+                <div className="font-semibold">{blocked.title}</div>
+                {blocked.body && <div className="mt-0.5 text-xs opacity-80">{blocked.body}</div>}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -525,7 +574,9 @@ function DealModals({
       if (success) toast({ title: success, tone: 'success' }, 3000);
       close();
     } catch (e: any) {
-      toast({ title: 'That didn’t work', body: e.message, tone: 'error' }, 8000);
+      const gate = stageGateFailure(key, e);
+      if (gate) toast({ title: gate.title, body: gate.body, tone: 'warn' }, 12000);
+      else toast({ title: 'That didn’t work', body: e.message, tone: 'error' }, 8000);
     } finally {
       setBusy(null);
     }
@@ -737,6 +788,7 @@ const yn = (v?: boolean) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 const METHOD: Record<string, string> = { cash: 'Cash', personal_check: 'Personal check', cashiers_check: 'Cashier’s check', card: 'Card (4% fee)' };
 
 function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPermissions; openAssign: (r: AssignRole) => void }) {
+  const { boot } = useBootstrap();
   const c = deal.customer;
   const v = deal.vehicle;
   const t = deal.tradeIn;
@@ -745,6 +797,8 @@ function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPe
   const ws = deal.worksheet || {};
   const price = fs.salePrice ?? v.price;
   const lender = deal.selectedLender || deal.lenderMatches.find((m) => m.fit !== 'fail');
+  const contractMode = readFeatures(boot).purchaseContract && (fs.purchaseType || deal.purchaseType) === 'purchase_contract';
+  const tradeList = summaryTradeLines(deal);
   return (
     <div className="space-y-4">
       {/* four square at a glance */}
@@ -753,10 +807,16 @@ function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPe
         <div className="relative grid grid-cols-2">
           <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 z-10 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 border-card bg-primary text-primary-foreground"><LayoutGrid className="size-4" /></div>
           <Sq icon={<Tag className="size-3.5" />} label="Price" big={money(price)} lines={[fs.firstTimeBuyer ? '1st-time buyer · get paystubs' : '', fs.preApproval?.has ? `Pre-approved${fs.preApproval.where ? ` at ${fs.preApproval.where}` : ''}` : '', fs.priceComments || '']} className="border-b border-r" />
-          <Sq icon={<Repeat className="size-3.5" />} label="Trade-in" big={t.present ? money(t.allowance) : 'No trade'} lines={t.present ? [`Wants ${money(t.desiredValue)}`, `Payoff ${money(t.payoff)}${t.payoffPerDiem ? ` · ${money(t.payoffPerDiem, true)}/day` : ''}`] : []} className="border-b" />
-          <Sq icon={<Wallet className="size-3.5" />} label={`Down · ${fs.purchaseType === 'cash' ? 'Cash deal' : 'Finance'}`} big={money(fs.downPayment ?? 0)} lines={[fs.downPaymentMethod ? METHOD[fs.downPaymentMethod] : '', fs.downPaymentWhen ? `Available ${fs.downPaymentWhen}` : '']} className="border-r" />
+          {tradeList ? (
+            <TradeSquare lines={tradeList.lines} totals={tradeList.totals} />
+          ) : (
+            <Sq icon={<Repeat className="size-3.5" />} label="Trade-in" big={t.present ? money(t.allowance) : 'No trade'} lines={t.present ? [`Wants ${money(t.desiredValue)}`, `Payoff ${money(t.payoff)}${t.payoffPerDiem ? ` · ${money(t.payoffPerDiem, true)}/day` : ''}`] : []} className="border-b" />
+          )}
+          <Sq icon={<Wallet className="size-3.5" />} label={`Down · ${fs.purchaseType === 'cash' ? 'Cash deal' : contractMode ? 'Purchase contract' : 'Finance'}`} big={money(fs.downPayment ?? 0)} lines={[fs.downPaymentMethod ? METHOD[fs.downPaymentMethod] : '', fs.downPaymentWhen ? `Available ${fs.downPaymentWhen}` : '']} className="border-r" />
           {fs.purchaseType === 'cash' ? (
             <Sq icon={<Wallet className="size-3.5" />} label="Balance due" big={money(deal.analysis?.amountFinanced)} lines={['No financing']} />
+          ) : contractMode ? (
+            <Sq icon={<CalendarClock className="size-3.5" />} label="Contract payment" big={deal.contract?.monthlyPayment != null ? `${money(deal.contract.monthlyPayment)}/mo` : '—'} lines={[deal.contract?.rate != null ? `${deal.contract.rate}% APR` : 'Rate not set', deal.contract?.term != null ? `${deal.contract.term} months` : '', deal.contract?.amountFinanced != null ? `${money(deal.contract.amountFinanced)} financed` : '']} />
           ) : (
             <Sq icon={<CalendarClock className="size-3.5" />} label="Monthly payment" big={lender?.payment != null ? `${money(lender.payment)}/mo` : '—'} lines={[fs.desiredPayment ? `Wants ${money(fs.desiredPayment)}/mo` : '', `${lender?.term ?? fs.desiredTerm ?? '—'} months${lender?.rate ? ` at ${lender.rate}%` : ''}`]} />
           )}
@@ -788,22 +848,33 @@ function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPe
             <KV k="VIN · stock · VTR" v={[v.vin, v.stockNumber, v.vtrNumber].filter(Boolean).join(' · ') || '—'} mono />
             <KV k="Miles · condition" v={`${v.mileage != null ? `${v.mileage.toLocaleString()} mi` : '—'} · ${v.condition || '—'}`} />
             <KV k="Book value" v={v.bookValue ? `${money(v.bookValue)}${v.bookSource ? ` (${v.bookSource})` : ''}` : '—'} />
-            <KV k="Trade" v={t.present ? [[t.year, t.make, t.model, t.trim].filter(Boolean).join(' '), t.color].filter(Boolean).join(' · ') : 'None'} />
-            {t.present && <KV k="Trade miles · lien" v={`${t.mileage != null ? `${t.mileage.toLocaleString()} mi` : '—'} · ${t.lienholder || 'none'}`} />}
+            {tradeList ? (
+              <>
+                {tradeList.lines.map((line) => (
+                  <KV key={line.key} k={line.label} v={`${money(line.value)} value${line.acv != null ? ` · ACV ${money(line.acv)}` : ''} · payoff ${money(line.payoff ?? 0)}`} />
+                ))}
+                <KV k="Trade totals" v={`${money(tradeList.totals.tradeValue)} value · ${money(tradeList.totals.tradePayoff)} payoff · ${money(tradeList.totals.netTradeEquity)} equity`} />
+              </>
+            ) : (
+              <>
+                <KV k="Trade" v={t.present ? [[t.year, t.make, t.model, t.trim].filter(Boolean).join(' '), t.color].filter(Boolean).join(' · ') : 'None'} />
+                {t.present && <KV k="Trade miles · lien" v={`${t.mileage != null ? `${t.mileage.toLocaleString()} mi` : '—'} · ${t.lienholder || 'none'}`} />}
+              </>
+            )}
           </dl>
         </Card>
         {fs.purchaseType !== 'cash' && (
         <Card className="md:col-span-2">
-          <CardHeader icon={<ClipboardList className="size-4" />} title="Credit application" actions={<span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Lock className="size-3" />Encrypted</span>} />
+          <CardHeader icon={<ClipboardList className="size-4" />} title={contractMode ? 'Income' : 'Credit application'} actions={contractMode ? undefined : <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Lock className="size-3" />Encrypted</span>} />
           <dl className="grid gap-x-8 px-4 py-2 sm:grid-cols-2 sm:px-5">
             <KV k="Employer" v={[ca.employer, ca.jobTitle].filter(Boolean).join(' · ') || '—'} />
             <KV k="Time at job" v={ca.employmentMonths != null ? `${Math.floor(ca.employmentMonths / 12)}y ${ca.employmentMonths % 12}m` : '—'} />
             <KV k="Gross income" v={`${money(ca.grossMonthlyIncome)}/mo${ca.otherMonthlyIncome ? ` + ${money(ca.otherMonthlyIncome)}` : ''}`} />
             <KV k="Housing" v={`${ca.housingStatus || '—'} · ${money(ca.housingPayment)}/mo`} />
             <KV k="Other debt" v={`${money(ca.monthlyDebt)}/mo`} />
-            <KV k="Credit score" v={ca.creditScore ? `${ca.creditScore} (${(ca.creditScoreSource || '').replace('_', ' ')})` : '—'} />
-            <KV k="SSN" v={ca.ssnMasked || '—'} mono />
-            <KV k="Credit authorization" v={ca.consent?.granted ? <span className="text-emerald-600">Granted {shortTime(ca.consent.at)}</span> : <span className="text-rose-600">Not captured</span>} />
+            {!contractMode && <KV k="Credit score" v={ca.creditScore ? `${ca.creditScore} (${(ca.creditScoreSource || '').replace('_', ' ')})` : '—'} />}
+            {!contractMode && <KV k="SSN" v={ca.ssnMasked || '—'} mono />}
+            {!contractMode && <KV k="Credit authorization" v={ca.consent?.granted ? <span className="text-emerald-600">Granted {shortTime(ca.consent.at)}</span> : <span className="text-rose-600">Not captured</span>} />}
           </dl>
         </Card>
         )}
@@ -833,6 +904,31 @@ function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPe
   );
 }
 
+function TradeSquare({ lines, totals }: { lines: TradeLine[]; totals: TradeTotals }) {
+  return (
+    <div className="min-w-0 border-b border-border p-4">
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"><Repeat className="size-3.5" />{lines.length > 1 ? `Trades · ${lines.length}` : 'Trade-in'}</div>
+      <div className="mt-1 truncate text-xl font-bold tabular-nums sm:text-2xl">{lines.length ? money(totals.tradeValue) : 'No trade'}</div>
+      <div className="mt-2 space-y-1">
+        {lines.map((line) => (
+          <div key={line.key} className="text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">{line.label}</span>
+            {' · '}
+            {money(line.value)} value
+            {line.acv != null ? ` · ACV ${money(line.acv)}` : ''}
+            {` · payoff ${money(line.payoff ?? 0)}`}
+          </div>
+        ))}
+      </div>
+      {lines.length > 0 && (
+        <div className="mt-2 text-xs font-medium">
+          Total value {money(totals.tradeValue)} · payoff {money(totals.tradePayoff)} · net equity {money(totals.netTradeEquity)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Sq({ icon, label, big, lines, className }: { icon: React.ReactNode; label: string; big: string; lines: string[]; className?: string }) {
   return (
     <div className={cn('min-w-0 border-border p-4', className)}>
@@ -846,8 +942,12 @@ function Sq({ icon, label, big, lines, className }: { icon: React.ReactNode; lab
 /* ───────────────────────── numbers & lenders ───────────────────────── */
 
 function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermissions; onDeal: (d?: DealDetail) => void }) {
+  const { boot } = useBootstrap();
   const a = deal.analysis;
+  const contractMode = readFeatures(boot).purchaseContract && (deal.fourSquare?.purchaseType || deal.purchaseType) === 'purchase_contract';
+  const tradeList = summaryTradeLines(deal);
   const [showFails, setShowFails] = React.useState(false);
+  const [showBlocked, setShowBlocked] = React.useState(false);
   if (!a)
     return (
       <Card className="p-8 text-center">
@@ -857,15 +957,18 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
       </Card>
     );
   const cash = deal.fourSquare?.purchaseType === 'cash';
-  const fits = deal.lenderMatches.filter((m) => m.fit !== 'fail');
-  const fails = deal.lenderMatches.filter((m) => m.fit === 'fail');
+  const matches = Array.isArray(deal.lenderMatches) ? deal.lenderMatches : [];
+  const fits = contractMode ? [] : matches.filter((m) => m.fit !== 'fail');
+  const fails = matches.filter((m) => m.fit === 'fail');
+  const blocked = contractMode ? [] : doesntQualifyList(deal);
   const sel = deal.selectedLender;
   const shown = sel || fits[0];
   const fs = deal.fourSquare;
   const t = deal.tradeIn;
   const price = fs.salePrice ?? deal.vehicle.price ?? 0;
   const docFee = fs.docFee ?? 0;
-  const taxable = Math.max(0, price + docFee - (t.present ? t.allowance || 0 : 0));
+  const tradeCredit = tradeList ? tradeList.totals.tradeValue : t.present ? t.allowance || 0 : 0;
+  const taxable = Math.max(0, price + docFee - tradeCredit);
   const income = (deal.creditApp.grossMonthlyIncome || 0) + (deal.creditApp.otherMonthlyIncome || 0) + (deal.coBuyer.present ? deal.coBuyer.grossMonthlyIncome || 0 : 0);
   const pay = shown?.payment ?? a.estPayment;
   const debts = (deal.creditApp.monthlyDebt || 0) + (deal.creditApp.housingPayment || 0);
@@ -888,7 +991,7 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
       )}
 
       {/* chosen lender */}
-      {cash ? null : sel ? (
+      {cash || contractMode ? null : sel ? (
         <LenderCard m={sel} chosen deal={deal} perms={perms} onDeal={onDeal} />
       ) : fits.length ? (
         <div className="flex items-center gap-3 rounded-xl border border-dashed border-primary/40 bg-primary/5 px-4 py-3 text-sm">
@@ -899,23 +1002,37 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
 
       <div className="grid gap-4 xl:grid-cols-5">
         {/* computation */}
-        <Card className={cash ? 'xl:col-span-5' : 'xl:col-span-3'}>
+        <Card className={cash || contractMode ? 'xl:col-span-5' : 'xl:col-span-3'}>
           <CardHeader title={cash ? 'How the balance due is worked out' : 'How the amount financed is worked out'} kicker={cash ? 'Cash deal · line by line' : 'Line by line'} />
           <div className="px-4 pb-4 sm:px-5">
             <Line k="Selling price" v={money(price, true)} />
             <Line k="+ Doc fee" v={money(docFee, true)} />
             {!!fs.otherFees && <Line k="+ Other fees" v={money(fs.otherFees, true)} />}
-            {t.present && !!t.allowance && <Line k="− Trade allowance" hint="tax credit" v={money(-(t.allowance || 0), true)} muted />}
+            {tradeList ? tradeList.lines.map((line) => (
+              <Line key={line.key} k={line.label} hint={`${money(line.value, true)} value${line.acv != null ? ` · ACV ${money(line.acv, true)}` : ''} · payoff ${money(line.payoff ?? 0, true)}`} v={money(line.value, true)} muted />
+            )) : t.present && !!t.allowance && <Line k="− Trade allowance" hint="tax credit" v={money(-(t.allowance || 0), true)} muted />}
+            {tradeList && <Line k="− Total trade value" v={money(-tradeList.totals.tradeValue, true)} />}
             <Line k="= Taxable amount" v={money(taxable, true)} strong />
             <Line k="+ Sales tax" hint={`${money(taxable, true)} × ${fs.taxRate ?? '—'}%`} v={money(a.taxAmount, true)} />
             {!!fs.backendProducts && <Line k="+ Products" hint="warranty, GAP" v={money(fs.backendProducts, true)} />}
             {!!fs.downPayment && <Line k="− Down payment" v={money(-(fs.downPayment || 0), true)} />}
-            {t.present && <Line k={a.netTrade < 0 ? '+ Negative equity' : '− Trade equity'} hint={`${money(t.allowance)} allowance − ${money(t.payoff)} payoff`} v={money(-a.netTrade, true)} />}
+            {tradeList ? (
+              <Line k={tradeList.totals.netTradeEquity < 0 ? '+ Negative equity' : '− Net trade equity'} hint={`${money(tradeList.totals.tradeValue)} value − ${money(tradeList.totals.tradePayoff)} payoff`} v={money(-tradeList.totals.netTradeEquity, true)} />
+            ) : t.present && <Line k={a.netTrade < 0 ? '+ Negative equity' : '− Trade equity'} hint={`${money(t.allowance)} allowance − ${money(t.payoff)} payoff`} v={money(-a.netTrade, true)} />}
             <div className="mt-2 flex items-center justify-between rounded-xl bg-primary/10 px-3 py-2.5">
               <span className="font-semibold">{cash ? '= Balance due at signing' : '= Amount financed'}</span>
               <span className="text-lg font-bold tabular-nums">{money(a.amountFinanced, true)}</span>
             </div>
-            {!cash && shown?.rate != null && pay != null && (
+            {contractMode && (
+              <div className="mt-3 rounded-xl border border-border bg-muted/30 p-3 text-sm">
+                <div className="text-xs font-semibold text-muted-foreground">Purchase contract</div>
+                <div className="mt-1 tabular-nums">
+                  {deal.contract?.rate != null ? `${deal.contract.rate}%` : 'Rate —'} for {deal.contract?.term != null ? `${deal.contract.term} mo` : '—'} = <b className="text-base">{money(deal.contract?.monthlyPayment ?? a.estPayment, true)}/mo</b>
+                </div>
+                <div className="text-xs text-muted-foreground">Down {money(deal.contract?.downPayment ?? fs.downPayment)} · financed {money(deal.contract?.amountFinanced ?? a.amountFinanced)}</div>
+              </div>
+            )}
+            {!cash && !contractMode && shown?.rate != null && pay != null && (
               <div className="mt-3 rounded-xl border border-border bg-muted/30 p-3 text-sm">
                 <div className="text-xs font-semibold text-muted-foreground">Payment</div>
                 <div className="mt-1 font-mono text-[12px] text-muted-foreground">P × r ÷ (1 − (1 + r)<sup>−n</sup>), r = APR ÷ 12</div>
@@ -929,7 +1046,7 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
         </Card>
 
         {/* ratios, explained */}
-        {!cash && <Card className="xl:col-span-2">
+        {!cash && !contractMode && <Card className="xl:col-span-2">
           <CardHeader title="What lenders look at" kicker="Ratios" actions={<ReadinessRing value={a.readiness} size={36} />} />
           <div className="space-y-4 px-4 pb-4 sm:px-5">
             <Ratio label="LTV" value={ltv} limit={shown?.maxLtv} warn={115} bad={130} explain={ltv != null ? `The loan is ${ltv}% of what the car is worth (${money(a.bookValueUsed)} book).` : 'Add the book value to see LTV.'} />
@@ -957,12 +1074,12 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
         </Card>
       )}
 
-      {!cash && (
+      {!cash && !contractMode && (
       <div>
         <div className="mb-2 flex items-end justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold">Lenders that fit</h3>
-            <p className="text-xs text-muted-foreground">{fits.length} of {deal.lenderMatches.length} · lowest rate first · priced from each lender’s rate sheet</p>
+            <p className="text-xs text-muted-foreground">{fits.length} ranked{blocked.length ? ` · ${blocked.length} don’t qualify` : ''} · lowest rate first · priced from each lender’s rate sheet</p>
           </div>
         </div>
         {fits.length ? (
@@ -974,6 +1091,24 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
         ) : (
           <Card className="p-5 text-sm text-muted-foreground">No lender takes this deal as structured. The reasons are below — a bigger down payment, a shorter term or fewer products usually fixes it.</Card>
         )}
+        {blocked.length > 0 && (
+          <div className="mt-3">
+            <button type="button" onClick={() => setShowBlocked((v) => !v)} className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground">
+              <ChevronDown className={cn('size-4 transition-transform', showBlocked && 'rotate-180')} /> Doesn’t qualify · {blocked.length}
+            </button>
+            {showBlocked && (
+              <Card className="mt-2 divide-y divide-border/60">
+                {blocked.map((m) => (
+                  <div key={m.lenderId || m.name} className="px-4 py-3">
+                    <div className="text-sm font-medium">{m.name}</div>
+                    {!lenderReasonLine(m) && <p className="text-xs text-muted-foreground">{(m.reasons || []).filter(Boolean).join(' · ') || 'Doesn’t meet this lender’s program rules'}</p>}
+                    <LenderEligibilityBlock match={m} />
+                  </div>
+                ))}
+              </Card>
+            )}
+          </div>
+        )}
         {fails.length > 0 && (
           <div className="mt-3">
             <button type="button" onClick={() => setShowFails((v) => !v)} className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground">
@@ -981,12 +1116,15 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
             </button>
             {showFails && (
               <Card className="mt-2 divide-y divide-border/60">
-                {fails.map((m) => (
-                  <div key={m.lenderId || m.name} className="flex flex-col gap-0.5 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-3">
-                    <span className="w-56 shrink-0 truncate text-sm font-medium">{m.name}</span>
-                    <span className="text-xs text-muted-foreground">{m.reasons.join(' · ')}</span>
-                  </div>
-                ))}
+                {fails.map((m) => {
+                  const line = lenderReasonLine(m);
+                  return (
+                    <div key={m.lenderId || m.name} className="flex flex-col gap-0.5 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+                      <span className="w-56 shrink-0 truncate text-sm font-medium">{m.name}</span>
+                      <span className="text-xs text-muted-foreground">{[...(m.reasons || []), line].filter(Boolean).join(' · ')}</span>
+                    </div>
+                  );
+                })}
               </Card>
             )}
           </div>
@@ -1059,6 +1197,7 @@ function LenderCard({ m, deal, perms, onDeal, best, chosen, isSelected }: { m: L
               {!chosen && best && <Pill className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Lowest rate</Pill>}
               {!chosen && isSelected && <Pill className="border-primary/30 bg-primary/10 text-primary">Selected</Pill>}
               <FitPill fit={m.fit} />
+              {eligibilityStatus(m) === 'unknown' && <UnknownChip />}
               {m.estimateOnly && <Pill className="border-border text-muted-foreground">“As low as”</Pill>}
             </div>
             <div className="mt-1.5 truncate text-base font-semibold">{m.name}</div>
@@ -1075,6 +1214,9 @@ function LenderCard({ m, deal, perms, onDeal, best, chosen, isSelected }: { m: L
           <Mini k="Dealer flat" v={m.flat != null ? (m.flat ? money(m.flat) : 'None') : '—'} />
           <Mini k="Fee" v={m.processingFee ? money(m.processingFee) : '—'} />
         </div>
+
+        <LenderEligibilityBlock match={m} showChip={false} />
+        <TrackRecordNote record={m.trackRecord} />
 
         {chosen && m.selectedBy && (
           <div className="mt-2 text-[11px] text-muted-foreground">
@@ -1110,7 +1252,7 @@ function LenderCard({ m, deal, perms, onDeal, best, chosen, isSelected }: { m: L
             <span className="tabular-nums">{m.rate}%</span>
           </div>
           {m.rateMax != null && <div className="text-xs text-muted-foreground">Dealer may quote up to {m.rateMax}%</div>}
-          {m.reasons.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">{m.reasons.map((r) => <li key={r}>• {r}</li>)}</ul>}
+          {(m.reasons || []).length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">{m.reasons.map((r) => <li key={r}>• {r}</li>)}</ul>}
           {m.notes && m.notes.length > 0 && (
             <div className="mt-2 rounded-lg bg-background/70 p-2 text-xs text-muted-foreground">
               <div className="mb-0.5 font-medium text-foreground">Lender rules</div>
