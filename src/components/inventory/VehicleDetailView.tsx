@@ -41,6 +41,20 @@ import type { Vehicle } from "@/types/inventory";
 import { useOrg } from "@/hooks/useOrg";
 import { resolveImageUrl, cn } from "@/lib/utils";
 import { splitVehicleOptions } from "@/lib/vehicle-options";
+import { useAuth } from "@/providers/AuthProvider";
+import type { VehicleLead } from "@/lib/inventory-lead-match";
+import { internalDetailTabs } from "@/lib/inventory-vehicle-detail";
+import {
+  InternalActions,
+  InternalFacts,
+  InternalLeadsTab,
+  useVehicleLeads,
+} from "@/components/inventory/VehicleInternalPanel";
+import {
+  InventoryShareDialog,
+  InventoryTransferDialog,
+} from "@/components/inventory/InventoryWorkDialogs";
+import { InventoryStartDealDialog } from "@/components/inventory/InventoryStartDealDialog";
 
 const FALLBACK = "/vehicle-placeholder.jpg";
 
@@ -70,7 +84,7 @@ function WishlistToggle({
   );
 }
 
-type Tab = "overview" | "specs" | "features" | "internal";
+type Tab = "leads" | "overview" | "specs" | "features" | "internal";
 
 interface VehicleDetailViewProps {
   vehicle: Vehicle;
@@ -91,6 +105,14 @@ interface VehicleDetailViewProps {
   /** Customer pages pass the Wishlist, so the car can be saved from its details. */
   isSaved?: boolean;
   onToggleSave?: (vehicle: Vehicle, nextSaved: boolean) => void;
+  /** Staff inventory / inspector only. Customer shop and public pages leave this off. */
+  internal?: boolean;
+  previewAdmin?: boolean;
+  previewLeads?: VehicleLead[];
+  getToken?: () => Promise<string | null>;
+  onStartDeal?: (vehicle: Vehicle) => void;
+  onTransfer?: (vehicle: Vehicle) => void;
+  onShare?: (vehicle: Vehicle) => void;
 }
 
 function cleanDescription(text: string, v?: Vehicle): string {
@@ -352,16 +374,21 @@ function Gallery({
   vehicle,
   compact,
   inspector,
+  hideTitle,
+  cover,
 }: {
   images: string[];
   onOpenLightbox: (i: number) => void;
   vehicle: Vehicle;
   compact?: boolean;
   inspector?: boolean;
+  hideTitle?: boolean;
+  cover?: boolean;
 }) {
   const [idx, setIdx] = React.useState(0);
   const [loadedIdx, setLoadedIdx] = React.useState<Set<number>>(new Set());
   const loaded = loadedIdx.has(idx);
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [spinMode, setSpinMode] = React.useState(false);
   const spinRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const touchStart = React.useRef<number | null>(null);
@@ -370,6 +397,11 @@ function Gallery({
   const markLoaded = React.useCallback((i: number) => {
     setLoadedIdx((prev) => (prev.has(i) ? prev : new Set(prev).add(i)));
   }, []);
+
+  React.useEffect(() => {
+    const image = imgRef.current;
+    if (image?.complete && image.naturalWidth > 0) markLoaded(idx);
+  }, [idx, images, markLoaded]);
 
   React.useEffect(() => {
     [idx - 1, idx + 1].forEach((i) => {
@@ -456,6 +488,7 @@ function Gallery({
         )}
 
         <img
+          ref={imgRef}
           src={images[idx]}
           alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
           onLoad={() => markLoaded(idx)}
@@ -468,7 +501,8 @@ function Gallery({
             }
           }}
           className={cn(
-            "h-full w-full object-contain object-center transition-opacity duration-200",
+            "h-full w-full object-center transition-opacity duration-200",
+            cover ? "object-cover" : "object-contain",
             loaded ? "opacity-100" : "opacity-0",
           )}
         />
@@ -509,6 +543,9 @@ function Gallery({
 
         {/* Bottom: vehicle name + controls */}
         <div className="absolute bottom-0 left-0 right-0 flex items-end justify-between px-3 pb-3 sm:px-4 sm:pb-4">
+          {hideTitle ? (
+            <div />
+          ) : (
           <div>
             <p className="text-xl font-black leading-tight tracking-tight text-white drop-shadow-lg sm:text-2xl">
               {vehicle.year} {vehicle.make} {vehicle.model}
@@ -519,6 +556,7 @@ function Gallery({
               </p>
             )}
           </div>
+          )}
           <div className="flex items-center gap-1.5">
             {realImageCount > 1 && (
               <button
@@ -625,10 +663,19 @@ export function VehicleDetailView({
   staffActions,
   isSaved = false,
   onToggleSave,
+  internal = false,
+  previewAdmin = false,
+  previewLeads,
+  getToken: getTokenProp,
+  onStartDeal,
+  onTransfer,
+  onShare,
 }: VehicleDetailViewProps) {
   const { userRole, isSuperAdmin, organization } = useOrg();
+  const { getToken: authGetToken } = useAuth();
+  const getToken = getTokenProp || authGetToken;
   const isAdmin =
-    userRole === "admin" || userRole === "super_admin" || isSuperAdmin;
+    previewAdmin || userRole === "admin" || userRole === "super_admin" || isSuperAdmin;
   // Days on lot is the dealership's own number, shown to staff only.
   const isStaffViewer = isAdmin || userRole === "employee";
 
@@ -642,6 +689,10 @@ export function VehicleDetailView({
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
   const [lightboxStart, setLightboxStart] = React.useState(0);
   const [tab, setTab] = React.useState<Tab>("overview");
+  const [dealOpen, setDealOpen] = React.useState(false);
+  const [transferOpen, setTransferOpen] = React.useState(false);
+  const [shareOpen, setShareOpen] = React.useState(false);
+  const vehicleLeads = useVehicleLeads(vehicle, internal, getToken, previewLeads);
   const [copied, setCopied] = React.useState(false);
   const [mapLoaded, setMapLoaded] = React.useState(false);
 
@@ -717,12 +768,14 @@ export function VehicleDetailView({
   const profitPct =
     profit && vehicle.cost ? Math.round((profit / vehicle.cost) * 100) : null;
 
-  const TABS: Array<{ id: Tab; label: string }> = [
-    { id: "overview", label: "Overview" },
-    { id: "specs", label: "Full Specs" },
-    { id: "features", label: "Features" },
-    ...(isAdmin ? [{ id: "internal" as Tab, label: "Staff" }] : []),
-  ];
+  const TABS: Array<{ id: Tab; label: string }> = internal
+    ? internalDetailTabs(isAdmin)
+    : [
+        { id: "overview", label: "Overview" },
+        { id: "specs", label: "Full Specs" },
+        { id: "features", label: "Features" },
+        ...(isAdmin ? [{ id: "internal" as Tab, label: "Staff" }] : []),
+      ];
 
   // One entry per feature, even when the feed runs them together (lib/vehicle-options).
   const options = splitVehicleOptions(vehicle.options);
@@ -801,6 +854,8 @@ export function VehicleDetailView({
             vehicle={vehicle}
             compact={compactHeader}
             inspector={mobileInspector}
+            hideTitle={internal}
+            cover={internal}
           />
 
           {/* Identity bar — sm+ */}
@@ -860,9 +915,11 @@ export function VehicleDetailView({
                     <p className={cn("text-3xl font-black", hasMemberDiscount ? "text-emerald-600 dark:text-emerald-400" : "text-primary")}>
                       ${(hasMemberDiscount ? memberPrice : vehicle.price)?.toLocaleString()}
                     </p>
+                    {!internal && (
                     <p className="text-sm text-muted-foreground">
                       ~${monthly?.toLocaleString()}/mo
                     </p>
+                    )}
                   </>
                 )}
               </div>
@@ -911,7 +968,9 @@ export function VehicleDetailView({
                     <p className={cn("text-xl font-black", hasMemberDiscount ? "text-emerald-600 dark:text-emerald-400" : "text-primary")}>
                       ${(hasMemberDiscount ? memberPrice : vehicle.price)?.toLocaleString()}
                     </p>
+                    {!internal && (
                     <p className="text-xs text-muted-foreground">~${monthly}/mo</p>
+                    )}
                   </>
                 )}
               </div>
@@ -945,7 +1004,9 @@ export function VehicleDetailView({
             ))}
           </div>
 
-          {compactHeader && (
+          {internal ? <InternalFacts vehicle={vehicle} showCost={isAdmin} /> : null}
+
+          {compactHeader && !internal && (
             <div className="border-b bg-background px-4 py-3 sm:px-5 lg:px-6">
               <h3 className="mb-2 text-[11px] font-black uppercase tracking-widest text-muted-foreground">
                 Key Details
@@ -974,6 +1035,23 @@ export function VehicleDetailView({
           {/* Mobile/tablet actions stay in normal flow for the existing detail
               surface. Inspector mode moves its three primary actions into a
               pinned footer while keeping every secondary action available here. */}
+          {internal ? (
+            <div className="lg:hidden">
+              <InternalActions
+                vehicle={vehicle}
+                leadCount={vehicleLeads.leadCount}
+                newestLeadAt={vehicleLeads.newestLeadAt}
+                staffActions={staffActions}
+                onStartDeal={onStartDeal || (() => setDealOpen(true))}
+                onTransfer={onTransfer || (() => setTransferOpen(true))}
+                onShare={onShare || (() => setShareOpen(true))}
+                onLeads={() => setTab("leads")}
+                onCreateLoad={onCreateLoad}
+                onQuoteClick={onQuoteClick}
+                onDirections={handleDirections}
+              />
+            </div>
+          ) : (
           <section className="border-b border-border/50 bg-background px-3 py-3 lg:hidden">
             <p className="mb-2 text-[11px] font-black uppercase tracking-[0.16em] text-muted-foreground/70">
               Vehicle Actions
@@ -1067,6 +1145,7 @@ export function VehicleDetailView({
               )}
             </div>
           </section>
+          )}
 
           {/* Tab bar — wraps onto a second row in a narrow inspector instead of scrolling sideways. */}
           <div className="flex max-w-full flex-wrap gap-0.5 border-b bg-background px-3 pt-2 sm:px-4">
@@ -1088,6 +1167,14 @@ export function VehicleDetailView({
 
           {/* Tab content */}
           <div className="flex-1 p-4 sm:p-5 lg:p-6">
+            {tab === "leads" && internal && (
+              <InternalLeadsTab
+                vehicle={vehicle}
+                getToken={getToken}
+                previewLeads={previewLeads}
+              />
+            )}
+
             {tab === "overview" && (
               <div className="space-y-6">
                 <div>
@@ -1503,7 +1590,7 @@ export function VehicleDetailView({
           {/* Mobile actions live above the tabs so they never cover content. */}
         </div>
 
-        {mobileInspector && (
+        {mobileInspector && !internal && (
           <section className="shrink-0 border-t border-border/60 bg-background/96 px-3 py-2.5 shadow-[0_-10px_28px_rgba(0,0,0,0.10)] backdrop-blur-xl lg:hidden">
             {onApplyNow && (
               <Button
@@ -1571,6 +1658,7 @@ export function VehicleDetailView({
                         You save ${(vehicle.price - memberPrice).toLocaleString()} · −{vehicle.memberDiscountPercent}%
                       </p>
                     )}
+                    {!internal && (
                     <p className="mt-1 text-sm text-muted-foreground">
                       ~
                       <span className="font-semibold text-foreground">
@@ -1578,6 +1666,7 @@ export function VehicleDetailView({
                       </span>{" "}
                       over 60 months
                     </p>
+                    )}
                   </>
                 )}
               </div>
@@ -1590,6 +1679,21 @@ export function VehicleDetailView({
             </div>
 
             {/* Primary CTAs */}
+            {internal ? (
+              <InternalActions
+                vehicle={vehicle}
+                leadCount={vehicleLeads.leadCount}
+                newestLeadAt={vehicleLeads.newestLeadAt}
+                staffActions={staffActions}
+                onStartDeal={onStartDeal || (() => setDealOpen(true))}
+                onTransfer={onTransfer || (() => setTransferOpen(true))}
+                onShare={onShare || (() => setShareOpen(true))}
+                onLeads={() => setTab("leads")}
+                onCreateLoad={onCreateLoad}
+                onQuoteClick={onQuoteClick}
+                onDirections={handleDirections}
+              />
+            ) : (
             <div className="space-y-2">
               {onApplyNow && (
                 <Button
@@ -1687,6 +1791,7 @@ export function VehicleDetailView({
                 </Button>
               </div>
             </div>
+            )}
 
             <Separator />
 
@@ -1776,6 +1881,25 @@ export function VehicleDetailView({
           </div>
         </div>
       </div>
+      {internal ? (
+        <>
+          <InventoryStartDealDialog
+            vehicle={vehicle}
+            open={dealOpen}
+            onOpenChange={setDealOpen}
+            getToken={getToken}
+            previewLeads={previewLeads}
+          />
+          <InventoryTransferDialog vehicle={vehicle} open={transferOpen} onOpenChange={setTransferOpen} />
+          <InventoryShareDialog
+            vehicle={vehicle}
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+            getToken={getToken}
+            previewLeads={previewLeads}
+          />
+        </>
+      ) : null}
     </>
   );
 }

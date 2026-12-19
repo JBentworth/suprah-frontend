@@ -56,6 +56,8 @@ export interface Vehicle {
   comments?: string;
   dealerName?: string;
   dealerAddress?: string;
+  source?: string;
+  acquisitionSource?: string;
 }
 
 export interface FilterOptions {

@@ -1791,6 +1791,7 @@ function InventoryContent() {
             selectedVehicle ? shippingRates[selectedVehicle.id] : null
           }
           mobilePresentation="inspector"
+          internal={!isCustomer}
         />
       </DeferredInventoryModal>
 

@@ -3,7 +3,7 @@ import type { VehicleLead } from "@/lib/inventory-lead-match";
 import type { Vehicle } from "@/types/inventory";
 
 const photo = (seed: string) =>
-  `https://images.unsplash.com/${seed}?auto=format&fit=crop&w=320&h=200&q=60`;
+  `https://images.unsplash.com/${seed}?auto=format&fit=crop&w=1200&h=750&q=70`;
 
 export const PREVIEW_VEHICLES: Vehicle[] = [
   {
@@ -24,6 +24,12 @@ export const PREVIEW_VEHICLES: Vehicle[] = [
     leadCount: 3,
     newestLeadAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
     bodyStyle: "Truck",
+    currentStep: "Photos",
+    source: "Trade-in",
+    fuelType: "Gasoline",
+    transmission: "Automatic",
+    driveTrain: "4WD",
+    exteriorColor: "Quicksand",
   },
   {
     id: "veh-preview-2",

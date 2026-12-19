@@ -114,6 +114,7 @@ export default function VehiclePage() {
                     vehicle={vehicle}
                     onBookTestDrive={() => setBookingOpen(true)}
                     isPublic={!isSignedIn}
+                    internal={isStaff}
                 />
             </div>
 

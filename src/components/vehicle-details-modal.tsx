@@ -32,6 +32,8 @@ interface VehicleDetailsModalProps {
    * keep their current behavior unless they explicitly request otherwise.
    */
   mobilePresentation?: "fullscreen" | "inspector";
+  /** Staff All Inventory inspector. Customer shop/saved keep the shopping layout. */
+  internal?: boolean;
 }
 
 const MOBILE_DRAWER_EDGE_GAP = 8;
@@ -64,6 +66,7 @@ export function VehicleDetailsModal({
   isSaved,
   onToggleSave,
   mobilePresentation = "fullscreen",
+  internal = false,
 }: VehicleDetailsModalProps) {
   const isMobile = useIsMobile();
   const [drawerWidth, setDrawerWidth] = React.useState<number | null>(null);
@@ -295,6 +298,7 @@ export function VehicleDetailsModal({
             shippingQuote={shippingQuote}
             compactHeader
             mobileInspector
+            internal={internal}
             onBookTestDrive={onBookTestDrive}
             isComparing={isComparing}
             onToggleCompare={onToggleCompare}
@@ -349,6 +353,7 @@ export function VehicleDetailsModal({
             onQuoteClick={onQuoteClick}
             shippingQuote={shippingQuote}
             compactHeader
+            internal={internal}
             onBookTestDrive={onBookTestDrive}
             isComparing={isComparing}
             onToggleCompare={onToggleCompare}
