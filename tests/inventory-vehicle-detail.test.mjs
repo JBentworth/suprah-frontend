@@ -48,6 +48,23 @@ test('customer shop and saved vehicle details stay on the shopping layout', () =
   assert.match(read('app/(dashboard)/inventory/page.tsx'), /internal=\{!isCustomer\}/);
 });
 
+test('mobile internal details put Work this car above the spec tiles and use a 2x2 spec grid', () => {
+  const view = read('components/inventory/VehicleDetailView.tsx');
+  const actionsAt = view.indexOf('<InternalActions');
+  const specsAt = view.indexOf('Quick stats strip');
+  const factsAt = view.indexOf('<InternalFacts');
+  assert.ok(actionsAt > 0 && specsAt > actionsAt, 'Work this car sits above the spec tiles');
+  assert.ok(factsAt > specsAt, 'internal facts stay below the spec tiles');
+  assert.match(view, /internal\s*\?\s*"grid-cols-2 sm:grid-cols-4"/);
+});
+
+test('the vehicle detail preview route 404s in production', () => {
+  const page = read('app/vehicle-detail-preview/page.tsx');
+  assert.match(page, /process\.env\.NODE_ENV === "production"/);
+  assert.match(page, /notFound\(\)/);
+  assert.doesNotMatch(page, /Preview is available in development only/);
+});
+
 test('the leads tab loads GET \/api\/vehicles\/:id\/leads and links into CRM', () => {
   const panel = read('components/inventory/VehicleInternalPanel.tsx');
   const leads = read('lib/inventory-leads.ts');

@@ -977,8 +977,33 @@ export function VehicleDetailView({
             </div>
           </div>
 
+          {internal ? (
+            <div className="lg:hidden">
+              <InternalActions
+                vehicle={vehicle}
+                leadCount={vehicleLeads.leadCount}
+                newestLeadAt={vehicleLeads.newestLeadAt}
+                staffActions={staffActions}
+                onStartDeal={onStartDeal || (() => setDealOpen(true))}
+                onTransfer={onTransfer || (() => setTransferOpen(true))}
+                onShare={onShare || (() => setShareOpen(true))}
+                onLeads={() => setTab("leads")}
+                onCreateLoad={onCreateLoad}
+                onQuoteClick={onQuoteClick}
+                onDirections={handleDirections}
+              />
+            </div>
+          ) : null}
+
           {/* Quick stats strip */}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(105px,1fr))] gap-px border-b bg-border/40">
+          <div
+            className={cn(
+              "grid gap-px border-b bg-border/40",
+              internal
+                ? "grid-cols-2 sm:grid-cols-4"
+                : "grid-cols-[repeat(auto-fit,minmax(105px,1fr))]",
+            )}
+          >
             {QUICK_STATS.map(({ icon: Icon, label, value, color }) => (
               <div
                 key={label}
@@ -1035,23 +1060,7 @@ export function VehicleDetailView({
           {/* Mobile/tablet actions stay in normal flow for the existing detail
               surface. Inspector mode moves its three primary actions into a
               pinned footer while keeping every secondary action available here. */}
-          {internal ? (
-            <div className="lg:hidden">
-              <InternalActions
-                vehicle={vehicle}
-                leadCount={vehicleLeads.leadCount}
-                newestLeadAt={vehicleLeads.newestLeadAt}
-                staffActions={staffActions}
-                onStartDeal={onStartDeal || (() => setDealOpen(true))}
-                onTransfer={onTransfer || (() => setTransferOpen(true))}
-                onShare={onShare || (() => setShareOpen(true))}
-                onLeads={() => setTab("leads")}
-                onCreateLoad={onCreateLoad}
-                onQuoteClick={onQuoteClick}
-                onDirections={handleDirections}
-              />
-            </div>
-          ) : (
+          {internal ? null : (
           <section className="border-b border-border/50 bg-background px-3 py-3 lg:hidden">
             <p className="mb-2 text-[11px] font-black uppercase tracking-[0.16em] text-muted-foreground/70">
               Vehicle Actions
