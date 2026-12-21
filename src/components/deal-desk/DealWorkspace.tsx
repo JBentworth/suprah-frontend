@@ -22,6 +22,7 @@ import { DealMeetingLink } from './DealMeetingLink';
 import { DcHandoffPanel } from './DcHandoffPanel';
 import { OutcomeCard } from './OutcomeCard';
 import { CustomerStatusPanel } from './CustomerStatusPanel';
+import { TestDrivePanel } from './TestDrivePanel';
 import { Linkify } from './Linkify';
 import { StageBadge, SourceBadge, CreditAppReceivedBadge, SmsConsentBadge, MissingChecklist, SlaTimer, OfferCountdown, ReadinessRing, FitPill, TrackRecordNote } from './parts';
 import { DuplicateStockWarning } from './DuplicateStockWarning';
@@ -138,6 +139,7 @@ export function DealWorkspace({ id }: { id: string }) {
       <DcHandoffPanel deal={deal} onDeal={refresh} />
       <OutcomeCard deal={deal} onDeal={refresh} />
       <CustomerStatusPanel deal={deal} />
+      <TestDrivePanel deal={deal} />
       <VehicleSoldBanner deal={deal} onDeal={refresh} canMarkDead={!!permissions.markDead} onMarkDead={() => setModal('dead')} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">

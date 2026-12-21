@@ -22,6 +22,7 @@ import { EditLeadDialog } from "./EditLeadDialog";
 import { CustomerRecordLink } from "./CustomerRecordLink";
 import { LeadHandlersCard } from "./LeadHandlersCard";
 import { StartDealButton } from "./StartDealButton";
+import { StartTestDriveButton } from "./StartTestDriveButton";
 import { LeadShippingCard } from "@/components/transportation/LeadShippingCard";
 import { toast } from "@/lib/readable-toast";
 import { userErrorMessage } from "@/lib/user-error";
@@ -440,6 +441,7 @@ export function LeadDetailsPanel({
             onPickVehicle={pickVehicle}
           />
           {lead?._id && lead?.status !== NOT_A_LEAD_STATUS ? <StartDealButton key={`start-deal-${String(lead._id)}`} leadId={String(lead._id)} /> : null}
+          {lead?._id && lead?.status !== NOT_A_LEAD_STATUS ? <StartTestDriveButton key={`start-test-drive-${String(lead._id)}`} leadId={String(lead._id)} /> : null}
         </>
       }
       quickActionColumns={actions.length}

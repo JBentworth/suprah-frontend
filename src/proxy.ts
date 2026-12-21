@@ -13,6 +13,9 @@ const publicRoutes = [
     '/status',
     // Customer pre-qualified cars texts. Same public-page rule as /status.
     '/cars',
+    // Customer test drive signing links. Same public-page rule as /status.
+    '/test-drive',
+    '/test-drive-preview',
 ];
 
 // SupraSpace's dedicated PWA lives on its own subdomain so it can be

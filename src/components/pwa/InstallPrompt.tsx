@@ -33,6 +33,10 @@ export const InstallPrompt = () => {
         pathname?.startsWith("/status/") ||
         pathname === "/cars" ||
         pathname?.startsWith("/cars/") ||
+        pathname === "/test-drive" ||
+        pathname?.startsWith("/test-drive/") ||
+        pathname === "/test-drive-preview" ||
+        pathname?.startsWith("/test-drive-preview/") ||
         (typeof window !== "undefined" && window.location.hostname === SUPRASPACE_SUBDOMAIN);
 
     useEffect(() => {

@@ -96,6 +96,9 @@ const isPublicRoute = (path: string) => {
   if (path === "/status" || path.startsWith("/status/")) return true;
   // Customer pre-qualified cars links (/cars/<token>) are opened from a text.
   if (path === "/cars" || path.startsWith("/cars/")) return true;
+  // Customer test drive signing links (/test-drive/<token>) are opened on a phone.
+  if (path === "/test-drive" || path.startsWith("/test-drive/")) return true;
+  if (path === "/test-drive-preview" || path.startsWith("/test-drive-preview/")) return true;
   return PUBLIC_ROUTES.some((r) => path.startsWith(r));
 };
 
