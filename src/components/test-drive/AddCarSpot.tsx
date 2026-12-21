@@ -22,7 +22,7 @@ export function AddCarSpot({
 }) {
   const { getToken } = useAuth();
   const [open, setOpen] = React.useState(Boolean(previewCars));
-  const [query, setQuery] = React.useState(previewCars ? 'CR-V' : '');
+  const [query, setQuery] = React.useState('');
   const [cars, setCars] = React.useState<Vehicle[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [addingId, setAddingId] = React.useState<string | null>(null);

@@ -43,7 +43,11 @@ export function StaffAgreementView({
   const [sending, setSending] = React.useState(false);
   const [licenseUrl, setLicenseUrl] = React.useState<string | null>(previewLicenseUrl ?? null);
   const [signatureUrl, setSignatureUrl] = React.useState<string | null>(previewSignatureUrl ?? null);
-  const signingUrl = absoluteSigningUrl(agreement, typeof window !== 'undefined' ? window.location.origin : '');
+  const [origin, setOrigin] = React.useState('');
+  React.useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+  const signingUrl = absoluteSigningUrl(agreement, origin);
 
   React.useEffect(() => {
     if (previewLicenseUrl || previewSignatureUrl) return;

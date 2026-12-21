@@ -17,9 +17,10 @@ export function CustomerSignaturePad({
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const drawingRef = React.useRef(false);
   const lastPointRef = React.useRef<{ x: number; y: number } | null>(null);
+  const snapshotRef = React.useRef<string | null>(value);
   const [hasStrokes, setHasStrokes] = React.useState(Boolean(value));
 
-  const prepareCanvas = React.useCallback(() => {
+  const paintCanvas = React.useCallback((restore?: string | null) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -28,19 +29,26 @@ export function CustomerSignaturePad({
     canvas.height = Math.round(rect.height * dpr);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#0f172a';
+    if (restore) {
+      const image = new Image();
+      image.onload = () => {
+        ctx.drawImage(image, 0, 0, rect.width, rect.height);
+      };
+      image.src = restore;
+    }
   }, []);
 
   React.useEffect(() => {
-    prepareCanvas();
-    const onResize = () => prepareCanvas();
+    paintCanvas(snapshotRef.current);
+    const onResize = () => paintCanvas(snapshotRef.current);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [prepareCanvas]);
+  }, [paintCanvas]);
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -74,24 +82,22 @@ export function CustomerSignaturePad({
     drawingRef.current = false;
     lastPointRef.current = null;
     const canvas = canvasRef.current;
-    if (canvas && hasStrokes) onChange(canvas.toDataURL('image/png'));
-    else if (canvas) {
-      // hasStrokes may still be false on the first stroke's pointerup
-      const blank = document.createElement('canvas');
-      blank.width = canvas.width;
-      blank.height = canvas.height;
-      const empty = canvas.toDataURL() === blank.toDataURL();
-      if (!empty) {
-        setHasStrokes(true);
-        onChange(canvas.toDataURL('image/png'));
-      }
-    }
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx?.getImageData(0, 0, canvas.width, canvas.height).data;
+    const drawn = Boolean(pixels && pixels.some((value, index) => index % 4 === 3 && value > 0));
+    if (!drawn) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    snapshotRef.current = dataUrl;
+    setHasStrokes(true);
+    onChange(dataUrl);
   };
 
   const clear = () => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    snapshotRef.current = null;
     setHasStrokes(false);
     onChange(null);
   };

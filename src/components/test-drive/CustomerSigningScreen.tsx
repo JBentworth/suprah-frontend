@@ -96,7 +96,7 @@ export function CustomerSigningScreen({
   const ready = customerCanSign(view, Boolean(licenseFile) || view.licenseAttached, Boolean(signature));
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-28">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">{view.dealershipName}</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">

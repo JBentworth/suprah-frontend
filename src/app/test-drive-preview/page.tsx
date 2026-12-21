@@ -74,6 +74,7 @@ function PreviewInner() {
               </p>
               <button
                 type="button"
+                onClick={() => document.querySelector('[data-testid="staff-test-drive"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                 className="mt-2 flex h-9 w-full max-w-xs items-center justify-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-600/10 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
               >
                 <Car className="h-3.5 w-3.5" />
