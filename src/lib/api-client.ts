@@ -4,6 +4,7 @@ import {
   createSingleFlight,
   extractAccessToken,
   extractRefreshToken,
+  freshSiblingAccessToken,
   isCrmAccessToken,
   isJwtExpired,
   persistRefreshToken,
@@ -13,8 +14,15 @@ import {
   readWindowAccessToken,
   shouldClearSessionOnRefreshError,
   shouldSkipMainAuthRefresh,
+  withCrossTabRefreshLock,
   writeWindowAccessToken,
 } from "@/lib/auth-session";
+import {
+  isCrmAuthEndpoint,
+  recoverCrmToken,
+  redirectToSignInIfNeeded,
+  readStoredCrmToken,
+} from "@/lib/crm-token";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -463,6 +471,33 @@ class ApiClient {
         );
 
         if (error.response?.status === 401 && typeof window !== "undefined") {
+          const requestToken = readBearerToken(originalRequest?.headers?.Authorization);
+          if (isCrmAccessToken(requestToken) && !isCrmAuthEndpoint(requestUrl)) {
+            // CRM renewal rotates the backend session hash. Recover once from
+            // the latest stored token or a fresh session-token exchange, then
+            // retry. Never refresh the main-app session for a CRM 401.
+            if ((originalRequest as { _crmRetry?: boolean })._crmRetry) {
+              redirectToSignInIfNeeded();
+              return Promise.reject(error);
+            }
+            (originalRequest as { _crmRetry?: boolean })._crmRetry = true;
+            try {
+              const latest = readStoredCrmToken();
+              const recovered =
+                latest && latest !== requestToken
+                  ? latest
+                  : await recoverCrmToken(requestToken);
+              if (recovered && recovered !== requestToken) {
+                originalRequest.headers.Authorization = `Bearer ${recovered}`;
+                return this.client(originalRequest);
+              }
+            } catch {
+              // Fall through to the original 401.
+            }
+            redirectToSignInIfNeeded();
+            return Promise.reject(error);
+          }
+
           if (skipAuthRefresh || isRefreshEndpoint) {
             // CRM bearer failures and public auth endpoints must never tear
             // down the main-app session. A CRM 401 used to refresh the main
@@ -479,7 +514,6 @@ class ApiClient {
           originalRequest._retry = true;
 
           const latestToken = currentAccessToken();
-          const requestToken = readBearerToken(originalRequest?.headers?.Authorization);
           if (
             latestToken &&
             latestToken !== requestToken &&
@@ -522,6 +556,12 @@ class ApiClient {
               const recovered = currentAccessToken();
               if (recovered && !isJwtExpired(recovered) && recovered !== requestToken) {
                 originalRequest.headers.Authorization = `Bearer ${recovered}`;
+                return this.client(originalRequest);
+              }
+              const persisted = freshSiblingAccessToken(requestToken, readPersistedAccessToken());
+              if (persisted) {
+                adoptAccessToken(persisted);
+                originalRequest.headers.Authorization = `Bearer ${persisted}`;
                 return this.client(originalRequest);
               }
               adoptAccessToken(null);
@@ -667,14 +707,46 @@ class ApiClient {
 
   // Bootstrap and 401 recovery share one in-flight request. Use bare axios so
   // a rejected refresh cannot recursively enter this client's interceptor.
+  // The same refresh is also serialized across tabs so two Deal Desk /
+  // SupraSpace windows cannot rotate the cookie out from under each other.
   refreshTokens(): Promise<AxiosResponse> {
-    return refreshFlight.run(() => {
-      const storedRefreshToken = readPersistedRefreshToken();
-      this.refreshRequest = axios.post(
-        `${API_URL}/api/auth/refresh-tokens`,
-        storedRefreshToken ? { refreshToken: storedRefreshToken } : {},
-        { withCredentials: true, timeout: 15000 },
-      ).then((response) => {
+    return refreshFlight.run(() => withCrossTabRefreshLock(async () => {
+      const previousToken = currentAccessToken();
+      const sibling = freshSiblingAccessToken(previousToken, readPersistedAccessToken());
+      if (sibling) {
+        adoptAccessToken(sibling);
+        return {
+          data: { data: { accessToken: sibling } },
+        } as AxiosResponse;
+      }
+
+      const postRefresh = () => {
+        const storedRefreshToken = readPersistedRefreshToken();
+        return axios.post(
+          `${API_URL}/api/auth/refresh-tokens`,
+          storedRefreshToken ? { refreshToken: storedRefreshToken } : {},
+          { withCredentials: true, timeout: 15000 },
+        );
+      };
+
+      this.refreshRequest = (async () => {
+        try {
+          return await postRefresh();
+        } catch (error) {
+          const status = (error as { response?: { status?: number } })?.response?.status;
+          if (status !== 401 && status !== 403) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          const recovered = freshSiblingAccessToken(previousToken, readPersistedAccessToken());
+          if (recovered) {
+            adoptAccessToken(recovered);
+            broadcastToken(recovered);
+            return {
+              data: { data: { accessToken: recovered } },
+            } as AxiosResponse;
+          }
+          return await postRefresh();
+        }
+      })().then((response) => {
         const token = extractAccessToken(response.data);
         const nextRefresh = extractRefreshToken(response.data);
         if (token && typeof window !== "undefined") {
@@ -687,7 +759,7 @@ class ApiClient {
         this.refreshRequest = null;
       });
       return this.refreshRequest;
-    });
+    }));
   }
 
   async get<T = any>(

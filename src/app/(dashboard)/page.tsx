@@ -10,6 +10,7 @@ import {
   PlusSquare,
   Rss,
   HeartHandshake,
+  FileText,
   Car,
   Truck,
   User,
@@ -65,6 +66,7 @@ import {
 import { MyClockStatus } from "./components/MyClockStatus";
 import { MyTasksSummary } from "./components/MyTasksSummary";
 import { WhoIsOut } from "./components/WhoIsOut";
+import { TeamShiftsWidget } from "@/components/hr/TeamShiftsWidget";
 import { InventorySnapshot } from "./components/InventorySnapshot";
 import { StoriesRail } from "@/components/dashboard/StoriesRail";
 import { YouTubeMusicPanel } from "@/components/dashboard/YouTubeMusicPanel";
@@ -88,6 +90,8 @@ const QUICK_NAV: { label: string; href: string; icon: LucideIcon }[] = [
   { label: "Conversations", href: "/crm/conversations", icon: PlusSquare },
   { label: "Feeds", href: "/crm/feeds", icon: Rss },
   { label: "Team Engagement", href: "/crm/hr", icon: HeartHandshake },
+  { label: "My Documents", href: "/crm/my-documents", icon: FileText },
+  { label: "Time Off", href: "/crm/time-off", icon: CalendarDays },
   { label: "All Inventory", href: "/inventory", icon: Car },
   { label: "Transportation", href: "/transportation", icon: Truck },
   { label: "Driver Tracker", href: "/driver-tracker", icon: User },
@@ -1071,6 +1075,7 @@ export default function Dashboard() {
         <SectionLabel icon={Users} tone="violet">
           Team
         </SectionLabel>
+        <TeamShiftsWidget />
         <div className={TWO_CARD_GRID}>
           <TeamPulseSnapshot />
           <WhoIsOut />
