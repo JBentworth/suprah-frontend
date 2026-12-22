@@ -50,6 +50,8 @@ export function IOSInstallHint() {
         if (pathname?.startsWith("/pay/")) return;
         if (pathname === "/status" || pathname?.startsWith("/status/")) return;
         if (pathname === "/cars" || pathname?.startsWith("/cars/")) return;
+        if (pathname === "/test-drive" || pathname?.startsWith("/test-drive/")) return;
+        if (pathname === "/test-drive-preview" || pathname?.startsWith("/test-drive-preview/")) return;
         if (typeof window !== "undefined" && window.location.hostname === SUPRASPACE_SUBDOMAIN) return;
 
         // Detect iOS Browser (not already a standalone app)
