@@ -12,6 +12,9 @@ import {
 import { SupraLeoAvatar } from '@/components/supra-leo-ai/SupraLeoAvatar'
 import { useSupraLeoChat, ChatModule, ChatMessage } from '@/hooks/useSupraLeoChat'
 import { apiClient } from '@/lib/api-client'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
+import { StaffAssistantVoiceBar } from '@/components/staff-assistant/StaffAssistantVoiceBar'
+import Link from 'next/link'
 
 const PAGE_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap');
@@ -1148,6 +1151,9 @@ export default function SupraLeoPage() {
   const [inputText, setInputText] = React.useState('')
   const [showClearConfirm, setShowClearConfirm] = React.useState(false)
   const [status, setStatus] = React.useState<SupraLeoStatus | null>(null)
+  const capability = useStaffAssistantCapability()
+  const assistantName = capability.enabled ? capability.fullDisplayName : 'Suprah Autrix AI'
+  const assistantSlogan = capability.enabled ? 'Your staff assistant' : 'Dealership Intelligence System'
 
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
@@ -1262,8 +1268,8 @@ export default function SupraLeoPage() {
                   animate={isLoading}
                 />
                 <div>
-                  <div className="apg-brand-name">Suprah Autrix AI</div>
-                  <span className="apg-brand-sub">Dealership Intelligence System</span>
+                  <div className="apg-brand-name">{assistantName}</div>
+                  <span className="apg-brand-sub">{assistantSlogan}</span>
                 </div>
               </div>
             </div>
@@ -1281,6 +1287,23 @@ export default function SupraLeoPage() {
               <span className="apg-msg-count">
                 {status.context.chatMessages} msgs
               </span>
+            )}
+
+            {capability.enabled && (
+              <>
+                <Link href="/profile?tab=settings" className="apg-icon-btn" title="My Assistant">
+                  My Assistant
+                </Link>
+                <StaffAssistantVoiceBar
+                  enabled={capability.enabled}
+                  voiceEnabled={capability.flags.voice}
+                  seat={capability.seat}
+                  onTranscript={(text) => {
+                    setInputText(text)
+                    void sendMessage(text)
+                  }}
+                />
+              </>
             )}
 
             {/* Clear history */}
@@ -1346,9 +1369,9 @@ export default function SupraLeoPage() {
             <div className="apg-empty">
               <div>
                 <SupraLeoAvatar state="idle" size={68} animate style={{ margin: '0 auto 16px' }} />
-                <div className="apg-empty-title">How can I assist?</div>
+                <div className="apg-empty-title">{capability.enabled ? `Hi, I'm ${capability.displayName}.` : 'How can I assist?'}</div>
                 <div className="apg-empty-sub">
-                  Driven by Intelligence · {activeModuleData?.hint}
+                  {capability.enabled ? 'Your staff assistant' : 'Driven by Intelligence'} · {activeModuleData?.hint}
                 </div>
               </div>
 
@@ -1389,12 +1412,14 @@ export default function SupraLeoPage() {
             </div>
           </div>
 
-          <aside className="apg-context" aria-label="Autrix workspace">
+          <aside className="apg-context" aria-label={capability.enabled ? `${capability.displayName} workspace` : 'Autrix workspace'}>
             <section className="apg-context-card">
               <div className="apg-context-eyebrow">Private workspace</div>
               <div className="apg-context-title">{activeModuleData?.label}</div>
               <p className="apg-context-copy">
-                Your Autrix history is private to your user and organization. Ask for planning, writing, summaries, or help with the active module.
+                {capability.enabled
+                  ? `${capability.displayName} history is private to your user and organization. Ask for planning, writing, summaries, or help with the active module.`
+                  : 'Your Autrix history is private to your user and organization. Ask for planning, writing, summaries, or help with the active module.'}
               </p>
               <div className="apg-context-stats">
                 <div className="apg-context-stat">
@@ -1441,7 +1466,7 @@ export default function SupraLeoPage() {
                 value={inputText}
                 onChange={e => setInputText(e.target.value)}
                 onKeyDown={handleKey}
-                placeholder={`Ask Autrix AI about ${activeModuleData?.label.toLowerCase()}…`}
+                placeholder={`Ask ${capability.enabled ? capability.displayName : 'Autrix AI'} about ${activeModuleData?.label.toLowerCase()}…`}
                 rows={1}
                 disabled={isLoading}
               />

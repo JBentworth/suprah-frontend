@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { SupraLeoAvatar, type LeoState } from './SupraLeoAvatar'
 import { useDraggableWidget } from '@/hooks/useDraggableWidget'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
 
 const BADGE_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap');
@@ -338,14 +339,17 @@ const DOTS: Record<LeoState, { color: string; pulse: boolean; label: string }> =
 function AutrixBadge({ state, onClick, module }: { state: LeoState; onClick: () => void; module: string }) {
   const d = DOTS[state]
   const showMod = module !== 'general'
+  const capability = useStaffAssistantCapability()
+  const name = capability.enabled ? capability.displayName : 'Suprah Autrix AI'
+  const slogan = capability.enabled ? 'Your staff assistant' : 'Dealership Intelligence'
 
   return (
     <div data-axb>
-      <button className="axb-badge" onClick={onClick} aria-label="Open Autrix AI">
+      <button className="axb-badge" onClick={onClick} aria-label={capability.enabled ? `Open ${name}` : 'Open Autrix AI'}>
         <SupraLeoAvatar state={state} size={44} animate />
         <div style={{ minWidth: 0, position: 'relative', zIndex: 1 }}>
-          <span className="axb-name">Suprah Autrix AI</span>
-          <span className="axb-slogan">Dealership Intelligence</span>
+          <span className="axb-name">{name}</span>
+          <span className="axb-slogan">{slogan}</span>
           <div className="axb-status">
             <div
               className="axb-dot"
@@ -371,9 +375,11 @@ function AutrixBadge({ state, onClick, module }: { state: LeoState; onClick: () 
 // ─── Toolbar badge ────────────────────────────────────────────────────────────
 function AutrixToolbarBadge({ state, onClick }: { state: LeoState; onClick: () => void }) {
   const d = DOTS[state]
+  const capability = useStaffAssistantCapability()
+  const name = capability.enabled ? capability.displayName : 'Autrix'
   return (
     <div data-axb>
-      <button className="axb-toolbar" onClick={onClick} aria-label="Open Autrix AI">
+      <button className="axb-toolbar" onClick={onClick} aria-label={capability.enabled ? `Open ${name}` : 'Open Autrix AI'}>
         <SupraLeoAvatar state={state} size={30} animate />
         <div style={{ position: 'relative', zIndex: 1 }}>
           <span style={{
@@ -382,7 +388,7 @@ function AutrixToolbarBadge({ state, onClick }: { state: LeoState; onClick: () =
             letterSpacing: '.08em', textTransform: 'uppercase',
             display: 'block', marginBottom: 2,
           }}>
-          Autrix
+          {name}
           </span>
           <div style={{
             display: 'flex', alignItems: 'center', gap: 4,

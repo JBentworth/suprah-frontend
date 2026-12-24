@@ -7,12 +7,14 @@ import { Label } from '@/components/ui/label';
 import { useTheme } from '@/context/ThemeContext';
 import { Moon, Sun } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { MyAssistantSettingsCard } from '@/components/staff-assistant/MyAssistantSettingsCard';
 
 export const SettingsTab: React.FC = () => {
     const { theme, toggleTheme } = useTheme();
 
     return (
         <div className="max-w-2xl space-y-4 sm:space-y-6 animate-fade-in-up">
+            <MyAssistantSettingsCard />
             <Card className="shadow-lg border border-gray-200 dark:border-gray-800 overflow-hidden">
                 <div className="absolute top-0 left-0 w-full h-1 bg-linear-to-r from-slate-500 to-gray-600"></div>
                 <CardHeader className="bg-linear-to-br from-gray-50 to-white dark:from-gray-900 dark:to-gray-800 border-b border-gray-200 dark:border-gray-700">

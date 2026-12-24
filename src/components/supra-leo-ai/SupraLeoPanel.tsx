@@ -13,6 +13,12 @@ import { SupraLeoAvatar, type LeoState } from './SupraLeoAvatar'
 import { apiClient } from '@/lib/api-client'
 import { useRouter } from 'next/navigation'
 import { useSupraLeoChat, type ChatModule as PersistentChatModule } from '@/hooks/useSupraLeoChat'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
+import { fetchDashboardReminders } from '@/lib/dashboard-reminders'
+import { staffAssistantChatPath } from '@/lib/staff-assistant'
+import { peekStaffAssistantEnabled } from '@/hooks/useStaffAssistantCapability'
+import { StaffAssistantVoiceBar } from '@/components/staff-assistant/StaffAssistantVoiceBar'
+import Link from 'next/link'
 
 export type SpeakState =
   | 'idle' | 'fetching' | 'speaking' | 'paused'
@@ -1129,13 +1135,13 @@ function normalizeAiErrorMessage(message: string, status?: number): string {
   return message || 'Something went wrong. Please try again.'
 }
 
-async function aiGenerate(prompt: string, module: string): Promise<string> {
+async function aiGenerate(prompt: string, module: string, chatPath = staffAssistantChatPath(peekStaffAssistantEnabled())): Promise<string> {
   const token = getToken()
   const controller = new AbortController()
   const timeoutId = window.setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetch(apiUrl('/api/supraleo/chat'), {
+    res = await fetch(apiUrl(chatPath), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1158,7 +1164,15 @@ async function aiGenerate(prompt: string, module: string): Promise<string> {
 }
 
 // ─── Chat Tab ──────────────────────────────────────────────────────────────────
-function ChatTab({ activeModule = 'general' }: { activeModule?: string }) {
+function ChatTab({
+  activeModule = 'general',
+  assistantName = 'Autrix AI',
+  personalized = false,
+}: {
+  activeModule?: string
+  assistantName?: string
+  personalized?: boolean
+}) {
   const [input, setInput] = React.useState('')
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const chatModule = (['general', 'appointments', 'timeproof', 'supraspace', 'biometrics', 'feeds'].includes(activeModule)
@@ -1201,14 +1215,14 @@ function ChatTab({ activeModule = 'general' }: { activeModule?: string }) {
                 textTransform: 'uppercase',
                 textAlign: 'center',
               }}>
-                How can I help?
+                {personalized ? `Hi, I'm ${assistantName}.` : 'How can I help?'}
               </div>
               <div style={{
                 fontSize: 10, color: 'var(--p-tx2)', fontWeight: 500, textAlign: 'center',
                 fontFamily: "'JetBrains Mono', monospace", letterSpacing: '.12em',
                 textTransform: 'uppercase',
               }}>
-                AI-Powered Dealership Intelligence
+                {personalized ? 'Your staff assistant' : 'AI-Powered Dealership Intelligence'}
               </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -1261,7 +1275,7 @@ function ChatTab({ activeModule = 'general' }: { activeModule?: string }) {
             value={input}
             onChange={e => setInput(e.target.value)}
             onKeyDown={handleKey}
-            placeholder={isLoadingHistory ? 'Loading your conversation…' : 'Ask Autrix AI…'}
+            placeholder={isLoadingHistory ? 'Loading your conversation…' : `Ask ${assistantName}…`}
             rows={1}
             disabled={isLoading || isLoadingHistory}
           />
@@ -1299,10 +1313,10 @@ function ReminderTab() {
     if (!token) return
     setLoading(true); setError(''); setData(null)
     try {
-      const res = await apiClient.get(`/api/supraleo/reminders/${mod}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      setData(res.data?.data)
+      const data = await fetchDashboardReminders(mod, (path) =>
+        apiClient.get(path, { headers: { Authorization: `Bearer ${token}` } }),
+      )
+      setData(data)
     } catch (e: any) {
       setError(e?.response?.data?.message || 'Failed to load data')
     } finally {
@@ -2235,6 +2249,9 @@ export function SupraLeoPanel({
   const [tab, setTab] = React.useState<'chat' | 'assistant' | 'reminder'>('chat')
   const [activeModule, setActiveModule] = React.useState('general')
   const router = useRouter()
+  const capability = useStaffAssistantCapability()
+  const assistantName = capability.enabled ? capability.displayName : 'Suprah Autrix AI'
+  const assistantSlogan = capability.enabled ? 'Your staff assistant' : 'Dealership Intelligence System'
 
   React.useEffect(() => { injectPanelCSS() }, [])
 
@@ -2257,8 +2274,13 @@ export function SupraLeoPanel({
         <div className="axp-hdr">
           <SupraLeoAvatar state={LEO_STATE[state]} size={44} animate />
           <div className="axp-hdr-text">
-            <div className="axp-name">Suprah Autrix AI</div>
-            <span className="axp-slogan">Dealership Intelligence System</span>
+            <div className="axp-name">{assistantName}</div>
+            <span className="axp-slogan">{assistantSlogan}</span>
+            {capability.enabled && (
+              <Link href="/profile?tab=settings" className="axp-slogan" style={{ textDecoration: 'underline' }}>
+                My Assistant
+              </Link>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div className="axp-status">
                 <div
@@ -2284,7 +2306,15 @@ export function SupraLeoPanel({
             </div>
           </div>
 
-          <div {...dragHandleProps} className="axp-drag-handle" title="Drag to reposition Autrix">
+          {capability.enabled && (
+            <StaffAssistantVoiceBar
+              enabled={capability.enabled}
+              voiceEnabled={capability.flags.voice}
+              seat={capability.seat}
+            />
+          )}
+
+          <div {...dragHandleProps} className="axp-drag-handle" title={capability.enabled ? `Drag to reposition ${assistantName}` : 'Drag to reposition Autrix'}>
             <GripVertical size={14} aria-hidden="true" />
           </div>
 
@@ -2330,7 +2360,13 @@ export function SupraLeoPanel({
         </div>
 
         {/* ── Tab Content ── */}
-        {tab === 'chat' && <ChatTab activeModule={activeModule} />}
+        {tab === 'chat' && (
+          <ChatTab
+            activeModule={activeModule}
+            assistantName={capability.enabled ? capability.displayName : 'Autrix AI'}
+            personalized={capability.enabled}
+          />
+        )}
         {tab === 'reminder' && <ReminderTab />}
         {tab === 'assistant' && (
           <AssistantTab

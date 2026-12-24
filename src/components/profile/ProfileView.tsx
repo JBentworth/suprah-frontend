@@ -19,7 +19,9 @@ import {
   HelpCircle,
   Sparkles,
   UserCog,
+  Settings,
 } from "lucide-react";
+import { SettingsTab } from "./SettingsTab";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -332,6 +334,7 @@ export const ProfileView: React.FC = () => {
     { value: "personal", label: "Personal", icon: UserCog },
     { value: "activity", label: "Feed", icon: Activity },
     { value: "support", label: "Support", icon: HelpCircle },
+    { value: "settings", label: "Settings", icon: Settings },
   ];
 
   return (
@@ -417,6 +420,10 @@ export const ProfileView: React.FC = () => {
 
         <TabsContent value="support" className="pt-1 sm:pt-2">
           <SupportTab />
+        </TabsContent>
+
+        <TabsContent value="settings" className="pt-1 sm:pt-2">
+          <SettingsTab />
         </TabsContent>
       </Tabs>
 
