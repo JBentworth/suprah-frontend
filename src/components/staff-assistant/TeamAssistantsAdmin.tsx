@@ -89,10 +89,20 @@ export function TeamAssistantsAdmin({
   }, [loadSeats])
 
   React.useEffect(() => {
-    if (preview || !selectedId) {
-      if (preview) setDetail(previewDetail || null)
+    if (preview) {
+      const seat = (previewSeats || []).find((item) => item.id === selectedId) || previewSeats?.[0] || null
+      if (!seat) {
+        setDetail(null)
+        return
+      }
+      if (previewDetail?.seat.id === seat.id) {
+        setDetail(previewDetail)
+        return
+      }
+      setDetail({ seat, memories: [], auditLog: [] })
       return
     }
+    if (!selectedId) return
     fetchAdminStaffAssistantSeat(selectedId)
       .then(setDetail)
       .catch((error) => toast.error(staffAssistantErrorMessage(error, "Could not load that seat")))
