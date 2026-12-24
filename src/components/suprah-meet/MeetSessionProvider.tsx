@@ -45,6 +45,10 @@ export function useMeetSession(): MeetSessionCtx {
   return ctx;
 }
 
+export function useMeetSessionOptional(): MeetSessionCtx | null {
+  return React.useContext(Ctx);
+}
+
 export function MeetSessionProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [activeCode, setActiveCode] = React.useState<string | null>(null);

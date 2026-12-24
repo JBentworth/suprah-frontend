@@ -15,9 +15,11 @@ import {
   PhoneCall,
   ShieldCheck,
   Users,
+  Sparkles,
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useStaffAssistantCapability } from "@/hooks/useStaffAssistantCapability"
 
 type CrmRole = "employee" | "manager" | "admin" | string
 
@@ -37,6 +39,7 @@ export const CRM_SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { href: "/crm/settings/locations", label: "Locations", icon: MapPin, roles: ["admin", "manager"] },
   { href: "/crm/settings/booking", label: "Online booking", icon: CalendarClock, roles: ["admin", "manager"] },
   { href: "/crm/settings/ai-agent", label: "AI Agent & Automation", icon: Bot },
+  { href: "/crm/settings/team-assistants", label: "Team Assistants", icon: Sparkles, roles: ["admin"] },
   { href: "/crm/settings/notification-health", label: "Notification Health", icon: BellRing, roles: ["admin", "manager"] },
   { href: "/crm/hr", label: "Team Engagement", icon: HeartHandshake },
   { href: "/crm/time-off", label: "Time Off", icon: CalendarOff },
@@ -54,7 +57,12 @@ function isActive(pathname: string, item: SettingsNavItem): boolean {
 export function CrmSettingsNav({ role }: { role: CrmRole | undefined }) {
   const router = useRouter()
   const pathname = usePathname() || ""
-  const items = visibleSettingsNavItems(role)
+  const capability = useStaffAssistantCapability()
+  const items = visibleSettingsNavItems(role).map((item) =>
+    item.href === "/crm/settings/team-assistants" && !capability.enabled
+      ? { ...item, label: "Team Assistants (off)" }
+      : item,
+  )
 
   return (
     <nav aria-label="Settings" className="rounded-2xl border border-border/40 bg-card overflow-hidden">

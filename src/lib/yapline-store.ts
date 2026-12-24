@@ -1419,6 +1419,9 @@ function subscribe(cb: () => void) {
 }
 
 const getSnapshot = () => state;
+export function getYapLineState(): YapLineState {
+  return state;
+}
 const serverSnapshot: YapLineState = {
   ready: false,
   audioBlocked: false,

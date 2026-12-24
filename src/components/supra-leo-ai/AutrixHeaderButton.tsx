@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 
 import { cn } from '@/lib/utils'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
 
 const SUPRASPACE_SUBDOMAIN = 'space.suprah-app.com'
 
@@ -22,6 +23,9 @@ type AutrixHeaderButtonProps = {
 
 export function AutrixHeaderButton({ className }: AutrixHeaderButtonProps) {
   const pathname = usePathname() || '/crm/dashboard'
+  const capability = useStaffAssistantCapability()
+  const label = capability.enabled ? capability.displayName : 'Autrix'
+  const openLabel = capability.enabled ? `Open ${capability.displayName}` : 'Open Suprah Autrix AI'
 
   if (pathname.startsWith('/crm/supra-leo')) return null
 
@@ -35,11 +39,11 @@ export function AutrixHeaderButton({ className }: AutrixHeaderButtonProps) {
         'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-2 text-emerald-700 transition-colors hover:bg-emerald-500/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 dark:text-emerald-300',
         className,
       )}
-      aria-label="Open Suprah Autrix AI"
-      title="Open Suprah Autrix AI"
+      aria-label={openLabel}
+      title={openLabel}
     >
       <Sparkles className="h-4 w-4" aria-hidden="true" />
-      <span className="hidden text-[11px] font-bold sm:inline">Autrix</span>
+      <span className="hidden text-[11px] font-bold sm:inline">{label}</span>
     </button>
   )
 }

@@ -8,6 +8,8 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from 'react'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
+import { staffAssistantChatPath, staffAssistantHistoryPath } from '@/lib/staff-assistant'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -101,6 +103,9 @@ export function useSupraLeoChat({
 
   const abortRef = useRef<AbortController | null>(null)
   const isMountedRef = useRef(true)
+  const capability = useStaffAssistantCapability()
+  const chatPath = staffAssistantChatPath(capability.enabled)
+  const historyPath = staffAssistantHistoryPath(capability.enabled)
 
   useEffect(() => {
     isMountedRef.current = true
@@ -118,7 +123,7 @@ export function useSupraLeoChat({
 
     try {
       const res = await fetch(
-        apiUrl(`/api/supraleo/chat/history?page=${pageNum}&limit=50`),
+        apiUrl(`${historyPath}?page=${pageNum}&limit=50`),
         {
           headers: { Authorization: `Bearer ${token}` },
         }
@@ -150,14 +155,14 @@ export function useSupraLeoChat({
     } finally {
       if (isMountedRef.current) setIsLoadingHistory(false)
     }
-  }, [])
+  }, [historyPath])
 
   // Auto-load history on mount
   useEffect(() => {
     if (autoLoadHistory) {
       loadHistory(1, false)
     }
-  }, [autoLoadHistory, loadHistory])
+  }, [autoLoadHistory, loadHistory, capability.enabled])
 
   // ── Send message ────────────────────────────────────────────────────────────
   const sendMessage = useCallback(
@@ -203,7 +208,7 @@ export function useSupraLeoChat({
         }, AI_REQUEST_TIMEOUT_MS)
         const token = getToken()
 
-        const res = await fetch(apiUrl('/api/supraleo/chat'), {
+        const res = await fetch(apiUrl(chatPath), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -323,7 +328,7 @@ export function useSupraLeoChat({
         if (isMountedRef.current) setIsLoading(false)
       }
     },
-    [module, isLoading]
+    [module, isLoading, chatPath]
   )
 
   // ── Stop generation ─────────────────────────────────────────────────────────
@@ -339,7 +344,7 @@ export function useSupraLeoChat({
   const clearHistory = useCallback(async () => {
     const token = getToken()
     try {
-      const res = await fetch(apiUrl('/api/supraleo/chat/history'), {
+      const res = await fetch(apiUrl(historyPath), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       })
@@ -355,7 +360,7 @@ export function useSupraLeoChat({
         setError(e?.message || 'Failed to clear history')
       }
     }
-  }, [])
+  }, [historyPath])
 
   // ── Load more (pagination) ──────────────────────────────────────────────────
   const loadMoreHistory = useCallback(() => {

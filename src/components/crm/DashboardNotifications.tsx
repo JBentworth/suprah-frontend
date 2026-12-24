@@ -10,6 +10,7 @@ import {
 import { apiClient } from '@/lib/api-client'
 import { SupraLeoAvatar } from '@/components/supra-leo-ai/SupraLeoAvatar'
 import { usePwaNagSlot } from '@/hooks/usePwaNagSlot'
+import { fetchDashboardReminders } from '@/lib/dashboard-reminders'
 
 
 export interface DashboardNotificationsProps {
@@ -764,9 +765,9 @@ export function DashboardNotifications({ user, token, hasClockedIn }: DashboardN
     const modules = ['appointments', 'feeds', 'supraspace']
     Promise.all(
       modules.map(mod =>
-        apiClient.get(`/api/supraleo/reminders/${mod}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }).then(r => ({ mod, data: r.data?.data })).catch(() => ({ mod, data: null }))
+        fetchDashboardReminders(mod, (path) =>
+          apiClient.get(path, { headers: { Authorization: `Bearer ${token}` } }),
+        ).then(data => ({ mod, data })).catch(() => ({ mod, data: null }))
       )
     ).then(results => {
       const rd: ReminderData = {}

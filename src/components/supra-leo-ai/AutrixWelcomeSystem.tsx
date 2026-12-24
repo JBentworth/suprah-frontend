@@ -6,6 +6,7 @@ import { X, ChevronRight, Zap, Car, Shield, Clock, MessageSquare, Rss, Calendar 
 import { SupraLeoAvatar } from './SupraLeoAvatar'
 import { useOrg } from '@/hooks/useOrg'
 import { usePwaNagSlot } from '@/hooks/usePwaNagSlot'
+import { useStaffAssistantCapability } from '@/hooks/useStaffAssistantCapability'
 
 const GLOBAL_WELCOME_KEY = 'autrix_welcomed_v1'
 
@@ -468,6 +469,8 @@ interface DashboardWelcomeProps {
 function DashboardWelcomeModal({ userName, onClose }: DashboardWelcomeProps) {
   const { organization } = useOrg()
   const dealerName = organization?.name || "Your Dealership"
+  const capability = useStaffAssistantCapability()
+  const assistantName = capability.enabled ? capability.displayName : "Autrix"
   const [closing, setClosing] = React.useState(false)
   const [speaking, setSpeaking] = React.useState(false)
 
@@ -482,14 +485,14 @@ function DashboardWelcomeModal({ userName, onClose }: DashboardWelcomeProps) {
     const t = setTimeout(() => {
       const firstName = userName.split(' ')[0]
       setSpeaking(true)
-      const msg = `Welcome to ${dealerName} CRM, ${firstName}. I'm Autrix, your AI co-pilot. I help you manage leads, schedule appointments, track attendance, and keep your team connected. You'll find me in the header — tap anytime. The Appointments module handles your full lead pipeline. Supra Space is your team messaging hub. Timeproof logs your shifts. Biometrics keeps you secure. And Team Feeds keeps everyone connected. Let's close some deals.`
+      const msg = `Welcome to ${dealerName} CRM, ${firstName}. I'm ${assistantName}, your AI co-pilot. I help you manage leads, schedule appointments, track attendance, and keep your team connected. You'll find me in the header — tap anytime. The Appointments module handles your full lead pipeline. Supra Space is your team messaging hub. Timeproof logs your shifts. Biometrics keeps you secure. And Team Feeds keeps everyone connected. Let's close some deals.`
       const utt = speak(msg, 0.9)
       utt.onend = () => setSpeaking(false)
       utt.onerror = () => setSpeaking(false)
     }, 800)
     const closeTimer = setTimeout(handleClose, 20000)
     return () => { clearTimeout(t); clearTimeout(closeTimer); window.speechSynthesis.cancel() }
-  }, [userName, dealerName, handleClose])
+  }, [userName, dealerName, handleClose, assistantName])
 
   const pills = ['Lead Pipeline', 'AI Analysis', 'Voice Assist', 'Smart Reminders', 'Quick Actions']
 
@@ -546,7 +549,7 @@ function DashboardWelcomeModal({ userName, onClose }: DashboardWelcomeProps) {
               <div className="aw-eyebrow-dot" style={{ animationDelay: '.5s' }} />
             </div>
             <div className="aw-title">
-              Supra <span className="aw-title-green">Autrix</span>
+              {capability.enabled ? assistantName : <>Supra <span className="aw-title-green">Autrix</span></>}
             </div>
             <div className="aw-subtitle">Driven by Intelligence · Built for Dealers</div>
           </div>
@@ -555,7 +558,7 @@ function DashboardWelcomeModal({ userName, onClose }: DashboardWelcomeProps) {
           {speaking && (
             <div className="aw-speaking">
               <SpeakingBars />
-              <span style={{ marginLeft: 4 }}>Autrix Speaking</span>
+              <span style={{ marginLeft: 4 }}>{assistantName} Speaking</span>
             </div>
           )}
 
@@ -607,6 +610,8 @@ interface PageWelcomeModalProps {
 function PageWelcomeModal({ pageKey, onClose }: PageWelcomeModalProps) {
   const [closing, setClosing] = React.useState(false)
   const [speaking, setSpeaking] = React.useState(false)
+  const capability = useStaffAssistantCapability()
+  const assistantName = capability.enabled ? capability.displayName : "Autrix"
   const cfg = PAGE_CONFIGS[pageKey]
 
   const handleClose = React.useCallback(() => {
@@ -659,7 +664,7 @@ function PageWelcomeModal({ pageKey, onClose }: PageWelcomeModalProps) {
           {speaking && (
             <div className="aw-speaking">
               <SpeakingBars />
-              <span style={{ marginLeft: 4 }}>Autrix Speaking</span>
+              <span style={{ marginLeft: 4 }}>{assistantName} Speaking</span>
             </div>
           )}
 
