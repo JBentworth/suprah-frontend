@@ -49,3 +49,10 @@ AGENTS.md
 /public/sw.js
 /public/sw.js.map
 /public/swe-worker-*.js
+
+# Android signing and Firebase files stay local
+*.jks
+*.keystore
+google-services.json
+android/local.properties
+android/keystore.properties

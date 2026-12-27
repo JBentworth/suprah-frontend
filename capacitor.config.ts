@@ -8,6 +8,10 @@ const config: CapacitorConfig = {
   ios: {
     appendUserAgent: 'SuprahiOSApp',
   },
+  android: {
+    appendUserAgent: 'SuprahAndroidApp',
+    allowMixedContent: false,
+  },
   server: {
     url: 'https://www.suprah-app.com',
     cleartext: false,
