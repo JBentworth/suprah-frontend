@@ -1,5 +1,5 @@
 /**
- * Native iOS app (Capacitor) helpers.
+ * Native Capacitor app helpers (iOS and Android).
  *
  * UPDATE (Nov 2026): the v1 feature restrictions are LIFTED — the iOS app
  * now exposes the full Suprah platform, same as the website. The gating
@@ -15,12 +15,13 @@
 /** Master switch: true = scope the native app to NATIVE_ROUTE_PREFIXES. */
 const RESTRICT_NATIVE_APP = false;
 
-/** True when running inside the Suprah iOS app shell. */
+/** True when running inside the Suprah iOS or Android app shell. */
 export function isNativeApp(): boolean {
   if (typeof window === "undefined") return false;
   try {
     // 1) User-agent marker appended by capacitor.config.ts (appendUserAgent)
-    if (navigator.userAgent.includes("SuprahiOSApp")) return true;
+    const ua = navigator.userAgent;
+    if (ua.includes("SuprahiOSApp") || ua.includes("SuprahAndroidApp")) return true;
   } catch {}
   try {
     // 2) Capacitor runtime, when the bridge injects it
