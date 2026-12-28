@@ -81,6 +81,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="scrollbar-thin" suppressHydrationWarning>
       <head>
+        <meta name="google-site-verification" content="BU6tt3HK3207rdzGTmhXSvHPO1iMcpZRWVJs-DkJFKA" />
         {/* No hardcoded apple-touch-icon link here — metadata.icons.apple
             above already generates it for every route, and being a static
             tag here (unlike the metadata one) it can't be overridden by a
