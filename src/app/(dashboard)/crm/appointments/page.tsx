@@ -21,6 +21,7 @@ import {
   History,
   ClipboardCheck,
   UserRound,
+  Tv,
 } from "lucide-react";
 import { AppointmentCalendar, CalendarViewMode } from "@/components/AppointmentCalendar";
 import { BookedTab } from "@/components/BookedTab";
@@ -52,6 +53,8 @@ import { getAppointmentStatusStyle as getStatusStyle } from "@/lib/appointmentSt
 import { AppointmentStatusPills, AppointmentStatusPillTab } from "@/components/appointments/atomic/AppointmentStatusPills";
 import { AppointmentsLoadFailed, FollowUpPanel } from "@/components/appointments/FollowUpPanel";
 import { AppointmentStaffFilter } from "@/components/appointments/AppointmentStaffFilter";
+import { AppointmentKindFilter } from "@/components/appointments/AppointmentKindFilter";
+import { PayPeriodSwitcher, PayPeriodSummary } from "@/components/appointments/PayPeriodControls";
 import { AppointmentCarSearch, NoCarMatches } from "@/components/appointments/AppointmentCarSearch";
 import {
   NO_CAR_SEARCH,
@@ -67,6 +70,20 @@ import {
   type CarSearchTab,
 } from "@/lib/appointment-cars";
 import { FOLLOW_UP_DAYS, calendarGridDays, followUpAppointments, mergeAppointments, readAppointmentList } from "@/lib/appointment-follow-up";
+import {
+  ALL_TIME,
+  PAY_PERIOD,
+  appointmentInPayPeriod,
+  appointmentPeriodLabel,
+  appointmentPeriodParams,
+  emptyAppointmentListMeta,
+  liveOpenCount,
+  mergeAppointmentListMeta,
+  readAppointmentListMeta,
+  uniqueVisitTotal,
+  type AppointmentListMeta,
+  type AppointmentPeriodChoice,
+} from "@/lib/appointment-pay-period";
 import { customerHeadline } from "@/lib/appointment-customer";
 import type { Appointment } from "@/types/appointment";
 import {
@@ -80,6 +97,7 @@ import {
   staffChoiceLabel,
   staffParams,
 } from "@/lib/appointment-staff-filter";
+import { isKindShown, loadHiddenKinds, saveHiddenKinds, type EntryKind } from "@/lib/appointment-kinds";
 
 
 const CALENDAR_VIEW_MODE_STORAGE_KEY = "crm-appointments-calendar-view-mode";
@@ -595,6 +613,11 @@ function AppointmentsPageInner() {
     const stored = window.localStorage.getItem(CALENDAR_VIEW_MODE_STORAGE_KEY);
     return stored === "week" || stored === "day" || stored === "agenda" || stored === "month" ? stored : "month";
   });
+  const [periodChoice, setPeriodChoice] = React.useState<AppointmentPeriodChoice>(PAY_PERIOD);
+  const choosePeriod = React.useCallback((choice: AppointmentPeriodChoice) => {
+    setPeriodChoice(choice);
+    setUpcomingShown(UPCOMING_PAGE);
+  }, []);
 
   React.useEffect(() => {
     window.localStorage.setItem(CALENDAR_VIEW_MODE_STORAGE_KEY, calendarViewMode);
@@ -609,6 +632,17 @@ function AppointmentsPageInner() {
     setStaffChoice(choice);
     setUpcomingShown(UPCOMING_PAGE);
     window.localStorage.setItem(STAFF_FILTER_STORAGE_KEY, choice);
+  }, []);
+
+  // Show (2026-12-28): which kinds the calendar, Upcoming and History show. Everything at
+  // first; this device remembers the choice. It only changes what this page shows.
+  const [hiddenKinds, setHiddenKinds] = React.useState<EntryKind[]>(() =>
+    typeof window === "undefined" ? [] : loadHiddenKinds(window.localStorage)
+  );
+  const chooseKinds = React.useCallback((hidden: EntryKind[]) => {
+    setHiddenKinds(hidden);
+    setUpcomingShown(UPCOMING_PAGE);
+    saveHiddenKinds(window.localStorage, hidden);
   }, []);
 
   // Find by vehicle (2026-12-15): narrows the four appointment tabs and their counts.
@@ -679,15 +713,19 @@ function AppointmentsPageInner() {
   const isMine = checkedChoice === MY_APPOINTMENTS;
 
   // A whole team's list can be longer than one answer from the server, so it's read in parts.
-  const loadAppointments = (params: Record<string, unknown>, enough?: (items: Appointment[]) => boolean) =>
-    readAllParts<Appointment>(async (part) => {
+  const loadAppointments = async (params: Record<string, unknown>, enough?: (items: Appointment[]) => boolean) => {
+    let meta: AppointmentListMeta = emptyAppointmentListMeta();
+    const result = await readAllParts<Appointment>(async (part) => {
       const headers = await getAuthHeaders();
       const response = await apiClient.get("/api/crm/calendar/appointments", {
         ...headers,
         params: { ...params, ...staffParams(checkedChoice), ...part },
       });
+      meta = mergeAppointmentListMeta(meta, readAppointmentListMeta(response.data));
       return readAppointmentList<Appointment>(response.data);
     }, enough);
+    return { ...result, ...meta };
+  };
 
   // Upcoming = from the start of today, oldest first; past = before today,
   // newest first (2026-12-12). One list of the oldest 500 used to hide the
@@ -702,8 +740,8 @@ function AppointmentsPageInner() {
     isFetching: isUpcomingFetching,
     refetch: refetchUpcoming,
   } = useQuery({
-    queryKey: ["appointments", "global", checkedChoice],
-    queryFn: () => loadAppointments({ startDate: mdtDayRangeUtc(todayStrMDT()).start }),
+    queryKey: ["appointments", "global", checkedChoice, periodChoice],
+    queryFn: () => loadAppointments({ ...appointmentPeriodParams(periodChoice) }),
     staleTime: 30_000,
     refetchOnMount: "always",
   });
@@ -715,24 +753,34 @@ function AppointmentsPageInner() {
     isFetching: isPastFetching,
     refetch: refetchPast,
   } = useQuery({
-    queryKey: ["appointments", "past", checkedChoice],
+    queryKey: ["appointments", "past", checkedChoice, periodChoice],
     queryFn: () => {
       const todayStart = Date.parse(mdtDayRangeUtc(todayStrMDT()).start);
       // The latest ones, and always at least the days Follow up needs.
       const oldestNeeded = todayStart - (FOLLOW_UP_DAYS + 1) * 24 * 60 * 60 * 1000;
       return loadAppointments(
-        { endDate: new Date(todayStart - 1).toISOString(), sort: "desc" },
-        (items) => Date.parse(String(items[items.length - 1]?.startTime)) < oldestNeeded
+        { ...appointmentPeriodParams(periodChoice), sort: "desc" },
+        periodChoice === ALL_TIME
+          ? (items) => Date.parse(String(items[items.length - 1]?.startTime)) < oldestNeeded
+          : undefined
       );
     },
     staleTime: 30_000,
     refetchOnMount: "always",
   });
 
-  const globalAppointments = React.useMemo(() => upcomingList?.items ?? [], [upcomingList]);
+  const inSelectedPeriod = React.useCallback(
+    (appointment: { startTime?: unknown }) =>
+      Boolean(upcomingList?.period || pastList?.period) || appointmentInPayPeriod(appointment.startTime, periodChoice),
+    [upcomingList?.period, pastList?.period, periodChoice]
+  );
+  const globalAppointments = React.useMemo(
+    () => (upcomingList?.items ?? []).filter(inSelectedPeriod),
+    [upcomingList, inSelectedPeriod]
+  );
   const allAppointments = React.useMemo(
-    () => mergeAppointments(pastList?.items ?? [], globalAppointments),
-    [pastList, globalAppointments]
+    () => mergeAppointments(pastList?.items ?? [], upcomingList?.items ?? []).filter(inSelectedPeriod),
+    [pastList, upcomingList, inSelectedPeriod]
   );
   const refetchGlobal = React.useCallback(
     () => Promise.all([refetchUpcoming(), refetchPast()]),
@@ -771,15 +819,17 @@ function AppointmentsPageInner() {
   });
 
   const { data: customerBookingsCount = 0 } = useQuery({
-    queryKey: ["customer-bookings-count"],
+    queryKey: ["customer-bookings-count", periodChoice],
     queryFn: async () => {
       try {
         const headers = await getAuthHeaders();
         const response = await apiClient.get(
           "/api/appointments/customer-bookings/list",
-          headers
+          { ...headers, params: appointmentPeriodParams(periodChoice) }
         );
         const data = response.data?.data || response.data;
+        if (typeof response.data?.total === "number") return response.data.total;
+        if (typeof data?.total === "number") return data.total;
         return data.appointments?.length || 0;
       } catch {
         return 0;
@@ -797,8 +847,28 @@ function AppointmentsPageInner() {
     // The lists above leave out cancelled appointments, so History reads the
     // finished and cancelled customer appointments itself, for the same people
     // as the rest of the page (2026-12-15).
-    queryKey: ["customer-bookings-history-source", checkedChoice],
-    queryFn: async () => (await loadAppointments({ history: "true" })).items,
+    queryKey: ["customer-bookings-history-source", checkedChoice, periodChoice],
+    queryFn: async () => {
+      const list = await loadAppointments({ history: "true", ...appointmentPeriodParams(periodChoice) });
+      return list.period ? list.items : list.items.filter((apt) => appointmentInPayPeriod(apt.startTime, periodChoice));
+    },
+    staleTime: 30_000,
+  });
+
+  const { data: overviewStats } = useQuery({
+    queryKey: ["appointments", "stats-overview", checkedChoice, periodChoice],
+    queryFn: async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const response = await apiClient.get("/api/appointments/stats/overview", {
+          ...headers,
+          params: { ...appointmentPeriodParams(periodChoice), ...staffParams(checkedChoice) },
+        });
+        return readAppointmentListMeta(response.data);
+      } catch {
+        return emptyAppointmentListMeta();
+      }
+    },
     staleTime: 30_000,
   });
 
@@ -818,11 +888,15 @@ function AppointmentsPageInner() {
 
   // ── Derived data ──────────────────────────────────────────────────────────
 
+  const overviewCounts = upcomingList?.counts ?? pastList?.counts ?? overviewStats?.counts ?? null;
+  const overviewPeriod = upcomingList?.period ?? pastList?.period ?? overviewStats?.period ?? null;
+  const periodLabel = appointmentPeriodLabel(periodChoice, overviewPeriod);
+
   const stats = React.useMemo(() => {
     const today = new Date(mdtDayRangeUtc(todayStrMDT()).start);
     const tomorrow = new Date(mdtDayRangeUtc(todayStrMDT(1)).start);
     return {
-      total: (upcomingList?.total ?? 0) + (pastList?.total ?? 0),
+      total: uniqueVisitTotal(upcomingList?.total ?? pastList?.total, allAppointments.length),
       upcoming: globalAppointments.filter((apt: any) => {
         const start = new Date(apt.startTime);
         return (
@@ -861,14 +935,15 @@ function AppointmentsPageInner() {
         return (
           start >= today &&
           !["cancelled", "completed", "no-show"].includes(apt.status) &&
-          matchesCarSearch(apt.cars, listSearch)
+          matchesCarSearch(apt.cars, listSearch) &&
+          isKindShown(apt, hiddenKinds)
         );
       })
       .sort(
         (a: any, b: any) =>
           new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
       );
-  }, [globalAppointments, listSearch]);
+  }, [globalAppointments, listSearch, hiddenKinds]);
 
   const historyAppointments = React.useMemo(() => {
     const terminalStatuses = new Set(["cancelled", "completed", "no-show"]);
@@ -894,12 +969,12 @@ function AppointmentsPageInner() {
 
     // History is activity-oriented: a recently cancelled/completed appointment
     // should be easy to find even when its original scheduled date is older.
-    return Array.from(byId.values()).filter((apt) => matchesCarSearch(apt.cars, listSearch)).sort((a: any, b: any) => {
+    return Array.from(byId.values()).filter((apt) => matchesCarSearch(apt.cars, listSearch) && isKindShown(apt, hiddenKinds)).sort((a: any, b: any) => {
       const aDate = new Date(a.updatedAt || a.startTime).getTime();
       const bDate = new Date(b.updatedAt || b.startTime).getTime();
       return bDate - aDate;
     });
-  }, [allAppointments, customerBookingHistoryAppointments, listSearch]);
+  }, [allAppointments, customerBookingHistoryAppointments, listSearch, hiddenKinds]);
 
   // Follow up (2026-12-12): ended in the last 30 days, never marked Completed or No-show.
   const [followUpNow, setFollowUpNow] = React.useState(() => Date.now());
@@ -915,11 +990,11 @@ function AppointmentsPageInner() {
   // Month view shows only that month, as before; week, day and agenda use the
   // whole grid so days in the next or previous month show their appointments.
   const calendarItems = React.useMemo(() => {
-    const found = calendarAppointments.filter((apt) => matchesCarSearch(apt.cars, listSearch));
+    const found = calendarAppointments.filter((apt) => matchesCarSearch(apt.cars, listSearch) && isKindShown(apt, hiddenKinds));
     if (calendarViewMode !== "month") return found;
     const monthKey = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, "0")}`;
     return found.filter((apt: { startTime?: string }) => Boolean(apt?.startTime) && mdtMonthKey(String(apt.startTime)) === monthKey);
-  }, [calendarAppointments, calendarViewMode, currentMonth, listSearch]);
+  }, [calendarAppointments, calendarViewMode, currentMonth, listSearch, hiddenKinds]);
 
   // Year, Make and Model list only what these appointments have.
   const vehicleChoices = React.useMemo(
@@ -959,7 +1034,7 @@ function AppointmentsPageInner() {
   // What the vehicle search found, and the closest date that has a match (2026-12-15).
   const carMatches = React.useMemo(() => {
     if (!isSearching) return null;
-    const dated = allAppointments.filter((apt) => matchesCarSearch(apt.cars, listSearch));
+    const dated = allAppointments.filter((apt) => matchesCarSearch(apt.cars, listSearch) && isKindShown(apt, hiddenKinds));
     const listed = new Set([...upcomingAppointments, ...followUpList, ...historyAppointments].map((apt) => String(apt._id)));
     const onDates = calendarItems.filter((apt) => isOnCalendar(mdtCalendarDate(new Date(apt.startTime)), calendarViewMode, currentMonth)).length;
     return {
@@ -972,7 +1047,7 @@ function AppointmentsPageInner() {
       onDates,
       nearest: onDates ? null : nearestAppointment(dated, followUpNow),
     };
-  }, [isSearching, allAppointments, listSearch, upcomingAppointments, followUpList, historyAppointments, calendarItems, calendarViewMode, currentMonth, followUpNow]);
+  }, [isSearching, allAppointments, listSearch, hiddenKinds, upcomingAppointments, followUpList, historyAppointments, calendarItems, calendarViewMode, currentMonth, followUpNow]);
 
   const upcomingStatusTabs: AppointmentStatusPillTab[] = React.useMemo(() => [
     { key: "all", label: "All", count: upcomingStatusCounts.all },
@@ -1298,7 +1373,7 @@ function AppointmentsPageInner() {
         case "booked":
           return (
             <div className="p-4">
-              <BookedTab />
+              <BookedTab period={periodChoice} />
             </div>
           );
 
@@ -1334,6 +1409,7 @@ function AppointmentsPageInner() {
       isMine,
       listSearch,
       renderCarDateLink,
+      periodChoice,
     ]
   );
 
@@ -1359,6 +1435,9 @@ function AppointmentsPageInner() {
     "follow-up": followUpList.length,
     history: filteredHistoryAppointments.length,
   }[searchTab];
+  const kindsTab = searchTab === "calendar" || searchTab === "upcoming" || searchTab === "history";
+  const kindFilter = <AppointmentKindFilter hidden={hiddenKinds} onChange={chooseKinds} />;
+
   const carSearchBar = (
     <AppointmentCarSearch
       value={carSearch}
@@ -1410,6 +1489,17 @@ function AppointmentsPageInner() {
         <PaneToolbar tabOptions={TAB_OPTIONS} />
         <CrmCalendarSyncButton onSyncComplete={handleSyncComplete} compactOnMobile />
         <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="gap-1.5 px-3 sm:px-4"
+        >
+          <a href="/crm/appointments/tv" target="_blank" rel="noopener noreferrer" aria-label="Open TV board">
+            <Tv className="h-4 w-4" />
+            <span className="hidden sm:inline">TV Board</span>
+          </a>
+        </Button>
+        <Button
           type="button"
           size="sm"
           onClick={handleCreateAppointment}
@@ -1442,6 +1532,17 @@ function AppointmentsPageInner() {
         <PaneToolbar tabOptions={TAB_OPTIONS} />
         <CrmCalendarSyncButton onSyncComplete={handleSyncComplete} compactOnMobile />
         <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="gap-1.5 px-3 sm:px-4"
+        >
+          <a href="/crm/appointments/tv" target="_blank" rel="noopener noreferrer" aria-label="Open TV board">
+            <Tv className="h-4 w-4" />
+            <span className="hidden sm:inline">TV Board</span>
+          </a>
+        </Button>
+        <Button
           type="button"
           onClick={handleCreateAppointment}
           size="sm"
@@ -1472,6 +1573,9 @@ function AppointmentsPageInner() {
           {isFullscreen && (
             <div className="max-h-[45dvh] shrink-0 space-y-2 overflow-y-auto border-b border-border/50 bg-card px-3 py-2 sm:px-5">
               {staffFilter()}
+              <PayPeriodSwitcher value={periodChoice} onChange={choosePeriod} label={periodLabel} />
+              <PayPeriodSummary counts={overviewCounts} />
+              {kindFilter}
               {carSearchBar}
             </div>
           )}
@@ -1495,6 +1599,9 @@ function AppointmentsPageInner() {
 
               {staffFilter()}
 
+              <PayPeriodSwitcher value={periodChoice} onChange={choosePeriod} label={periodLabel} />
+              <PayPeriodSummary counts={overviewCounts} />
+
               {/* Stats grid */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 <StatCard
@@ -1504,7 +1611,7 @@ function AppointmentsPageInner() {
                   accentClass="bg-primary"
                   iconBgClass="bg-primary/10"
                   iconColorClass="text-primary"
-                  sublabel="All appointments"
+                  sublabel={periodChoice === ALL_TIME ? "All appointments" : periodLabel}
                   loading={isGlobalLoading || isPastLoading}
                 />
                 <StatCard
@@ -1554,13 +1661,14 @@ function AppointmentsPageInner() {
               <CustomTabBar
                 value={activeTab}
                 onChange={handleTabChange}
-                upcomingCount={upcomingAppointments.length}
+                upcomingCount={liveOpenCount(overviewCounts, upcomingAppointments.length)}
                 followUpCount={followUpList.length}
                 historyCount={historyCounts.all}
                 bookedCount={customerBookingsCount}
                 customerCount={customerCount}
               />
 
+              {kindsTab && kindFilter}
               {searchTab && carSearchBar}
 
               {/* Tab content */}
@@ -1611,7 +1719,7 @@ function AppointmentsPageInner() {
                   </div>
                 )}
 
-                {activeTab === "booked" && <BookedTab />}
+                {activeTab === "booked" && <BookedTab period={periodChoice} />}
 
                 {activeTab === "customers" && (
                   <CustomerCredentialsTab onLeadNavigate={handleLeadNavigate} />

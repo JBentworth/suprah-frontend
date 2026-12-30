@@ -12,6 +12,7 @@ import {
   readPersistedAccessToken,
   readPersistedRefreshToken,
   readWindowAccessToken,
+  refreshWithUnauthorizedRetry,
   shouldClearSessionOnRefreshError,
   shouldSkipMainAuthRefresh,
   withCrossTabRefreshLock,
@@ -23,6 +24,9 @@ import {
   redirectToSignInIfNeeded,
   readStoredCrmToken,
 } from "@/lib/crm-token";
+import { isNativeApp } from "@/lib/native-app";
+import { isBackgroundAiRequest, isGatedAiRequestUrl } from "@/lib/app-safety";
+import { ensureMobileAiConsent, handleAiConsentRequired } from "@/lib/app-safety-runtime";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -352,7 +356,9 @@ function isExpectedAppointmentSchedulingConflict(
 
   return (
     /^double-booking conflict:/i.test(message) ||
-    /time slot is no longer available/i.test(message)
+    /time slot is no longer available/i.test(message) ||
+    /already exists|already booked|duplicate/i.test(message) ||
+    !message
   );
 }
 
@@ -432,6 +438,29 @@ class ApiClient {
           }
         }
 
+        if (typeof window !== "undefined" && isNativeApp()) {
+          config.headers["X-Suprah-Client"] = "mobile";
+        }
+
+        const requestPath = String(config.url || "");
+        const requestMethod = String(config.method || "get");
+        if (
+          typeof window !== "undefined" &&
+          isNativeApp() &&
+          isGatedAiRequestUrl(requestPath) &&
+          !isBackgroundAiRequest(requestPath, requestMethod) &&
+          !(config as { _aiConsentRetried?: boolean })._aiConsentRetried
+        ) {
+          const allowed = await ensureMobileAiConsent();
+          if (!allowed) {
+            return Promise.reject(
+              Object.assign(new Error("AI sharing was not allowed."), {
+                errorType: "AI_CONSENT_DECLINED",
+              }),
+            );
+          }
+        }
+
         return config;
       },
       (error) => {
@@ -459,6 +488,27 @@ class ApiClient {
 
         const originalRequest = error.config;
         const requestUrl = String(originalRequest?.url || "");
+
+        if (
+          originalRequest &&
+          error.response?.data?.errorType === "AI_CONSENT_REQUIRED" &&
+          !(originalRequest as { _aiConsentRetried?: boolean })._aiConsentRetried
+        ) {
+          const method = String(originalRequest.method || "get");
+          if (isBackgroundAiRequest(requestUrl, method)) {
+            return Promise.reject(error);
+          }
+          (originalRequest as { _aiConsentRetried?: boolean })._aiConsentRetried = true;
+          const allowed = await handleAiConsentRequired(error);
+          if (allowed) {
+            return this.client(originalRequest);
+          }
+          return Promise.reject(
+            Object.assign(new Error("AI sharing was not allowed."), {
+              errorType: "AI_CONSENT_DECLINED",
+            }),
+          );
+        }
 
         const skipAuthRefresh = shouldSkipMainAuthRefresh({
           skipAuthRefresh: Boolean((originalRequest as any)?._skipAuthRefresh),
@@ -690,6 +740,10 @@ class ApiClient {
             console.warn(
               `[apiClient] Appointment polling stopped because the record no longer exists (${status}): ${requestUrl}`
             );
+          } else if (status === 409 && error.response.data?.code === "possible_duplicate") {
+            console.warn(
+              `[apiClient] Possible duplicate lead (${status}): ${requestUrl}`
+            );
           } else {
             console.error(
               `[apiClient] Server responded with ${status}:`,
@@ -720,33 +774,30 @@ class ApiClient {
         } as AxiosResponse;
       }
 
-      const postRefresh = () => {
-        const storedRefreshToken = readPersistedRefreshToken();
-        return axios.post(
-          `${API_URL}/api/auth/refresh-tokens`,
-          storedRefreshToken ? { refreshToken: storedRefreshToken } : {},
-          { withCredentials: true, timeout: 15000 },
-        );
-      };
+      const postRefresh = (
+        body: { refreshToken?: string } | Record<string, never>,
+      ) =>
+        axios.post(`${API_URL}/api/auth/refresh-tokens`, body, {
+          withCredentials: true,
+          timeout: 15000,
+        });
 
-      this.refreshRequest = (async () => {
-        try {
-          return await postRefresh();
-        } catch (error) {
-          const status = (error as { response?: { status?: number } })?.response?.status;
-          if (status !== 401 && status !== 403) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          const recovered = freshSiblingAccessToken(previousToken, readPersistedAccessToken());
-          if (recovered) {
-            adoptAccessToken(recovered);
-            broadcastToken(recovered);
-            return {
-              data: { data: { accessToken: recovered } },
-            } as AxiosResponse;
-          }
-          return await postRefresh();
-        }
-      })().then((response) => {
+      this.refreshRequest = refreshWithUnauthorizedRetry({
+        readRefreshToken: readPersistedRefreshToken,
+        post: postRefresh,
+        recoverSibling: () => {
+          const recovered = freshSiblingAccessToken(
+            previousToken,
+            readPersistedAccessToken(),
+          );
+          if (!recovered) return null;
+          adoptAccessToken(recovered);
+          broadcastToken(recovered);
+          return {
+            data: { data: { accessToken: recovered } },
+          } as AxiosResponse;
+        },
+      }).then((response) => {
         const token = extractAccessToken(response.data);
         const nextRefresh = extractRefreshToken(response.data);
         if (token && typeof window !== "undefined") {

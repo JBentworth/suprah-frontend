@@ -2,13 +2,14 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Globe, MessageSquareText, LayoutGrid, ClipboardList, Timer, AlertTriangle, ShieldAlert, FileText, RotateCw, Flame } from 'lucide-react';
+import { Timer, AlertTriangle, ShieldAlert, FileText, RotateCw, Flame } from 'lucide-react';
 import { Pill, Avatar } from './ui';
 import { DupStockBadge } from './DuplicateStockWarning';
 import { AutoAdvanceChip } from './AutoAdvance';
 import { useNow } from '@/lib/deal-desk/hooks';
 import { STAGE_META, SLA_TONE, slaState, clock, money, cn } from '@/lib/deal-desk/format';
-import { creditAppReceivedVisible, missingDealItems, type DealGapInput, type GapItem } from '@/lib/deal-desk/missing';
+import { creditAppMissingVisible, creditAppReceivedVisible, missingDealItems, type DealGapInput, type GapItem } from '@/lib/deal-desk/missing';
+import { dealWarnings } from '@/lib/deal-desk/cashWarnings';
 import {
   editDealHref,
   missingLine,
@@ -25,6 +26,8 @@ import { trackRecordLine } from '@/lib/deal-desk/approvalAccuracy';
 import type { LenderTrackRecord } from '@/lib/deal-desk/types';
 import type { DealStage, DealSummary } from '@/lib/deal-desk/types';
 import { readSmsConsentBadge, smsConsentBadgeLabel, smsConsentBadgeTone } from '@/lib/sms-consent';
+import { CustomerSourceIcon } from '@/components/customer-source/CustomerSourceIcon';
+import { dealCustomerSourceFields } from '@/lib/customerSource';
 
 const DC_TONE: Record<string, string> = {
   requested: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200',
@@ -41,7 +44,7 @@ export function DcStatusChip({ status, className, prefix = 'DC' }: { status?: st
 }
 
 export function StageBadge({ stage, className }: { stage: DealStage; className?: string }) {
-  const m = STAGE_META[stage];
+  const m = STAGE_META[stage] || { label: String(stage || 'Unknown'), short: String(stage || 'Unknown'), tone: 'bg-muted text-muted-foreground border-border', dot: 'bg-muted-foreground' };
   return (
     <Pill className={cn(m.tone, className)}>
       <span className={cn('size-1.5 rounded-full', m.dot, stage === 'processing' && 'animate-pulse')} />
@@ -50,26 +53,39 @@ export function StageBadge({ stage, className }: { stage: DealStage; className?:
   );
 }
 
-const SOURCE_META: Record<string, { icon: typeof Globe; label: string; cls: string }> = {
-  supra: { icon: MessageSquareText, label: 'Supra', cls: 'text-primary' },
-  web: { icon: Globe, label: 'Website', cls: 'text-sky-600 dark:text-sky-400' },
-  crm: { icon: LayoutGrid, label: 'CRM', cls: 'text-violet-600 dark:text-violet-400' },
-  dealerscloud: { icon: ClipboardList, label: 'DealersCloud', cls: 'text-emerald-700 dark:text-emerald-300' },
-};
-
-export function SourceBadge({ source, compact }: { source?: string | null; compact?: boolean }) {
-  const key = (source || '').toLowerCase().replace(/[\s_-]+/g, '');
-  const map = SOURCE_META[key] || {
-    icon: LayoutGrid,
-    label: source?.trim() || 'Deal',
-    cls: 'text-muted-foreground',
-  };
-  const Icon = map.icon;
+export function SourceBadge({
+  source,
+  leadSource,
+  compact,
+}: {
+  source?: string | null;
+  leadSource?: string | null;
+  compact?: boolean;
+}) {
   return (
-    <span className={cn('inline-flex items-center gap-1 text-[11px] font-medium', map.cls)} title={`Source: ${map.label}`}>
-      <Icon className="size-3.5" />
-      {!compact && map.label}
-    </span>
+    <CustomerSourceIcon
+      source={source}
+      leadSource={leadSource}
+      showLabel={!compact}
+      fallbackLabel={source?.trim() || leadSource?.trim() || 'Deal'}
+    />
+  );
+}
+
+export function DealSourceBadge({
+  deal,
+  compact,
+}: {
+  deal: { source?: string | null; leadSource?: string | null; worksheet?: { leadSource?: string | null } | null };
+  compact?: boolean;
+}) {
+  const fields = dealCustomerSourceFields(deal);
+  return (
+    <SourceBadge
+      source={typeof fields.source === 'string' ? fields.source : null}
+      leadSource={typeof fields.leadSource === 'string' ? fields.leadSource : null}
+      compact={compact}
+    />
   );
 }
 
@@ -118,12 +134,52 @@ export function SmsConsentBadge({ consent, className }: { consent?: DealSummary[
   );
 }
 
-/** Shown when a credit application already arrived with the deal. */
-export function CreditAppReceivedBadge({ deal }: { deal: DealGapInput }) {
-  if (!creditAppReceivedVisible(deal)) return null;
+const AMBER_CHIP =
+  'inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200';
+
+/** Soft cash-deal warnings. Hidden when the payload has none. */
+export function DealWarningChips({ deal }: { deal: { warnings?: unknown; missingItems?: unknown; missing?: unknown } | null | undefined }) {
+  const items = dealWarnings(deal);
+  if (!items.length) return null;
   return (
-    <span data-testid="credit-app-received" className="inline-flex items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-      Credit app received
+    <>
+      {items.map((item) => (
+        <span key={item.code} data-testid={`deal-warning-${item.code}`} className={AMBER_CHIP} title={item.message}>
+          {item.label}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Full sentences for the deal workspace. Hidden when there is nothing to check. */
+export function DealWarningNotes({ deal, className }: { deal: { warnings?: unknown; missingItems?: unknown; missing?: unknown } | null | undefined; className?: string }) {
+  const items = dealWarnings(deal);
+  if (!items.length) return null;
+  return (
+    <ul data-testid="deal-warning-notes" className={cn('space-y-1', className)}>
+      {items.map((item) => (
+        <li key={item.code} className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-100">
+          <span className="font-semibold">{item.label}.</span> {item.message !== item.label ? item.message : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Shown when a credit application already arrived, or when the server says it is still missing. */
+export function CreditAppReceivedBadge({ deal }: { deal: DealGapInput }) {
+  if (creditAppReceivedVisible(deal)) {
+    return (
+      <span data-testid="credit-app-received" className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+        Credit app received
+      </span>
+    );
+  }
+  if (!creditAppMissingVisible(deal)) return null;
+  return (
+    <span data-testid="credit-app-missing" className={AMBER_CHIP}>
+      No credit app yet
     </span>
   );
 }
@@ -410,8 +466,9 @@ export function DealCard({ deal, sla, flashAt, meId, compact }: { deal: DealSumm
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-[11px] font-semibold text-muted-foreground">#{deal.dealNumber}</span>
-            <SourceBadge source={deal.source} compact />
+            <DealSourceBadge deal={deal} compact />
             <CreditAppReceivedBadge deal={deal} />
+            <DealWarningChips deal={deal} />
             <DupStockBadge show={deal.hasDuplicateStock} />
             <DcStatusChip status={deal.dcHandoff?.status} />
             <IncompleteBadge deal={deal} />

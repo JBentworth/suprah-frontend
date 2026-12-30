@@ -33,6 +33,9 @@ export const metadata: Metadata = {
   formatDetection: {
     telephone: false,
   },
+  verification: {
+    google: "BU6tt3HK3207rdzGTmhXSvHPO1iMcpZRWVJs-DkJFKA",
+  },
 };
 
 export const viewport: Viewport = {
@@ -45,6 +48,7 @@ export const viewport: Viewport = {
 };
 
 import { AuthProvider } from "@/providers/AuthProvider";
+import { NativeLocationDisclosureHost } from "@/components/location/NativeLocationDisclosureHost";
 import { PasskeyEnrollPrompt } from "@/components/auth/PasskeyEnrollPrompt";
 import { InstallPrompt } from "@/components/pwa/InstallPrompt";
 import { PushReminder } from "@/components/pwa/PushReminder";
@@ -71,6 +75,8 @@ import { AppMain } from "@/components/layout/AppMain";
 // ── iOS app (Capacitor) support ─────────────────────────────────
 import { NativeAppGate } from "@/components/mobile/NativeAppGate";
 import { HideInNativeApp } from "@/components/mobile/HideInNativeApp";
+import { NativeDeepLinkHandler } from "@/components/mobile/NativeDeepLinkHandler";
+import { AppSafetyProvider } from "@/components/app-safety/AppSafetyProvider";
 // ────────────────────────────────────────────────────────────────
 
 export default function RootLayout({
@@ -101,6 +107,8 @@ export default function RootLayout({
           <ThemeProvider>
             {/* Keeps native-app (iOS) users inside the v1 routes; no-op on the website */}
             <NativeAppGate />
+            <NativeDeepLinkHandler />
+            <NativeLocationDisclosureHost />
 
             <HideOnEmbed>
               <SplashScreen />
@@ -115,6 +123,7 @@ export default function RootLayout({
               </QueryProvider>
             </AppMain>
             <PasskeyEnrollPrompt />
+            <AppSafetyProvider />
             <Toaster position="top-right" />
             <HideOnEmbed>
               <SystemStatusBanner />

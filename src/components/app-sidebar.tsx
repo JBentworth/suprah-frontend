@@ -136,6 +136,11 @@ const data = {
   // Core workspace — the day-to-day CRM surfaces.
   navMain: [
     {
+      title: "Dashboard",
+      url: "/",
+      icon: LayoutDashboard,
+    },
+    {
       title: "CRM",
       url: "/crm",
       icon: Users,
@@ -185,11 +190,6 @@ const data = {
       title: "Time Off",
       url: "/crm/time-off",
       icon: CalendarOff,
-    },
-    {
-      title: "Dashboard",
-      url: "/",
-      icon: LayoutDashboard,
     },
   ] satisfies SidebarNavItem[],
 
@@ -438,7 +438,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     [isNativeApp],
   );
   const premiumItems = React.useMemo(
-    () => (isNativeApp ? filterNavForNativeApp(data.premium) : data.premium),
+    () => (isNativeApp ? [] : data.premium),
     [isNativeApp],
   );
 

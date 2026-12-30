@@ -20,6 +20,7 @@ import { setNativePushSyncPaused, unregisterStoredNativePush } from "@/lib/nativ
 import { NATIVE_PUSH_RESYNC_EVENT } from "@/lib/native-push";
 import {
   AUTH_SYNC_STORAGE_KEY,
+  adoptRemoteAccessToken,
   clearPersistedSession,
   extractAccessToken,
   extractRefreshToken,
@@ -29,6 +30,7 @@ import {
   readWindowAccessToken,
   shouldClearSessionOnRefreshError,
   signInRedirectUrl,
+  syncAccessTokenToIndexedDB,
   writeWindowAccessToken,
 } from "@/lib/auth-session";
 
@@ -89,6 +91,10 @@ const PUBLIC_ROUTES = [
   // Reached from "Forgot password?" on the sign-in page, so always signed out.
   "/forgot-password",
   "/privacy-policy",
+  // App Store / Play Store compliance pages. Must stay reachable with no
+  // account so reviewers and signed-out users can open them.
+  "/terms",
+  "/delete-account",
   "/vehicle",
   "/embed",
   "/referral",
@@ -104,6 +110,11 @@ const PUBLIC_ROUTES = [
   "/offline",
   "/support",
   "/meet",
+  // Sample TV board preview (`?demo=1`) shows no live customer data. The live
+  // board still asks for a staff session before it loads appointments.
+  "/crm/appointments/tv",
+  // Local visual QA for the dashboard leaderboard. The page itself 404s in production.
+  "/dev/leaderboard-preview",
 ];
 
 const isPublicRoute = (path: string) => {
@@ -184,6 +195,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     { user: AuthUser; updatedAt: number } | null
   >(null);
   const [accessToken, setAccessTokenState] = useState<string | null>(null);
+  const accessTokenRef = useRef<string | null>(null);
+  accessTokenRef.current = accessToken;
   const [isLoaded, setIsLoaded] = useState(false);
   // True when we could not CONFIRM the session either way (rate limited,
   // server down, offline). While indeterminate, the redirection engine must
@@ -195,30 +208,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setAccessToken = useCallback((token: string | null) => {
     if (typeof window !== 'undefined') {
       writeWindowAccessToken(token);
-
       // Sync to IndexedDB for Service Worker access
-      try {
-        const request = indexedDB.open('action-auto-auth', 1);
-        request.onupgradeneeded = () => {
-          const db = request.result;
-          if (!db.objectStoreNames.contains('tokens')) {
-            db.createObjectStore('tokens');
-          }
-        };
-        request.onsuccess = () => {
-          const db = request.result;
-          const tx = db.transaction('tokens', 'readwrite');
-          const store = tx.objectStore('tokens');
-          if (token) {
-            store.put(token, 'accessToken');
-          } else {
-            store.delete('accessToken');
-          }
-        };
-      } catch (e) {
-        console.warn('[Auth] IndexedDB sync failed', e);
-      }
+      syncAccessTokenToIndexedDB(token);
     }
+    accessTokenRef.current = token;
     setAccessTokenState(token);
   }, []);
 
@@ -468,6 +461,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Only use it if it's still valid
       if (globalToken && !isExpired(globalToken)) {
         if (globalToken !== accessToken) {
+          accessTokenRef.current = globalToken;
           setAccessTokenState(globalToken);
         }
         return globalToken;
@@ -694,10 +688,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     const onOnline = () => refreshIfNeeded();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === AUTH_SYNC_STORAGE_KEY) {
-        const latest = readPersistedAccessToken();
-        if (latest) setAccessToken(latest);
-      }
+      if (event.key !== AUTH_SYNC_STORAGE_KEY) return;
+      const latest = readPersistedAccessToken();
+      // Another tab already wrote this value. Adopting it must not write
+      // `suprah_auth_sync` again or the two tabs ping-pong forever.
+      if (latest === accessTokenRef.current) return;
+      adoptRemoteAccessToken(latest);
+      accessTokenRef.current = latest;
+      setAccessTokenState(latest);
+      if (!latest) setUser(null);
     };
     window.addEventListener("visibilitychange", onVisible);
     window.addEventListener("online", onOnline);

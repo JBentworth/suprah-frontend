@@ -19,6 +19,7 @@ import { CustomerBookingForm } from "@/components/CustomerBookingForm"
 import { DatePicker } from "@/components/ui/date-picker"
 import { TimePicker } from "@/components/ui/time-picker"
 import { VehiclePickerModal } from "@/components/VehiclePickerModal"
+import { usePrepareVehiclePicker } from "@/hooks/useVehiclePickerCars"
 import type { Vehicle } from "@/types/inventory"
 import { cn } from "@/lib/utils"
 import { useUser } from "@/providers/AuthProvider"
@@ -36,6 +37,7 @@ import { RemoveVehicleDialog, type RemovedVehicle, type VehicleRemoval } from "@
 import { VisitResultField } from "@/components/appointments/VisitResultField"
 import { FOLLOW_UP_DAYS } from "@/lib/appointment-follow-up"
 import { bookingFields, isVisitOver, type VisitResult } from "@/lib/appointment-messages"
+import { DUPLICATE_APPOINTMENT_MESSAGE, duplicateAppointmentMessage } from "@/lib/appointment-pay-period"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -170,7 +172,8 @@ function isExpectedAppointmentSchedulingConflict(err: any, message: string): boo
 
   return (
     isDoubleBooking(message) ||
-    /time slot is no longer available/i.test(message)
+    /time slot is no longer available/i.test(message) ||
+    Boolean(duplicateAppointmentMessage(err?.response?.status, message))
   )
 }
 
@@ -201,6 +204,14 @@ function getAppointmentErrorPresentation(error: string): AppointmentErrorPresent
     }
   }
 
+  if (/already exists|already booked|duplicate/i.test(message) || message === DUPLICATE_APPOINTMENT_MESSAGE) {
+    return {
+      title: "Appointment already exists",
+      message: message || DUPLICATE_APPOINTMENT_MESSAGE,
+      hint: "Open the existing appointment, or pick a different time.",
+    }
+  }
+
   return {
     title: "Unable to create appointment",
     message,
@@ -225,6 +236,7 @@ export function CreateAppointmentModal({
   initialSalespersonId,
 }: CreateAppointmentModalProps) {
   const { data: teamMembers = [] } = useTeamMembers()
+  usePrepareVehiclePicker(open)
   const [salespersonId,   setSalespersonId]   = React.useState("")
   React.useEffect(() => {
     if (open) setSalespersonId(initialSalespersonId ? String(initialSalespersonId) : "")
@@ -567,7 +579,13 @@ export function CreateAppointmentModal({
       // an application crash. Keep the rejected request so this modal can show
       // the backend's actionable message, but avoid console.error because the
       // Next.js development overlay treats logged Axios errors as runtime errors.
-      const requestErrorMessage = getAppointmentRequestErrorMessage(err)
+      const backendMessage = getAppointmentRequestErrorMessage(err)
+      const requestErrorMessage =
+        err?.response?.status === 409 && !isDoubleBooking(backendMessage) && !/time slot is no longer available/i.test(backendMessage)
+          ? (typeof err?.response?.data?.message === "string" && err.response.data.message.trim()
+              ? err.response.data.message.trim()
+              : DUPLICATE_APPOINTMENT_MESSAGE)
+          : backendMessage
       if (!isExpectedAppointmentSchedulingConflict(err, requestErrorMessage)) {
         console.error("Failed to create appointment:", err)
       }

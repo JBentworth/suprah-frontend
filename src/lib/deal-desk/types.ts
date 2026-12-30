@@ -9,6 +9,7 @@ export type DealStage =
   | 'offered'
   | 'working'
   | 'in_fi'
+  | 'follow_up'
   | 'signed'
   | 'funded'
   | 'cancelled';
@@ -211,6 +212,11 @@ export interface DealSummary {
   id: string;
   dealNumber: number;
   source: DealSource;
+  /**
+   * Marketing / customer-journey source when the list payload includes it.
+   * Older summaries omit this; the badge then uses worksheet.leadSource or `source`.
+   */
+  leadSource?: string | null;
   stage: DealStage;
   stageLabel: string;
   closedAs?: DealClosedAs | null;
@@ -248,6 +254,11 @@ export interface DealSummary {
   selectedLender?: { name: string; rate?: number; term?: number; payment?: number } | null;
   blockingFlags: number;
   warningFlags: number;
+  /**
+   * Soft cash-deal warnings. Missing on older payloads — no chip then.
+   * These never block submit or F&I.
+   */
+  warnings?: { code: string; label?: string; message: string; blocksSubmit?: boolean; blocksFi?: boolean }[];
   docCount: number;
   /**
    * Present only while multi-trade is on. `value` is the credit: allowance
@@ -322,6 +333,10 @@ export interface DealSummary {
   turnCar?: TurnCarState | null;
   /** Customer tapped “I like this one”. Does not change `vehicle`. */
   customerPick?: CustomerPick | null;
+  /** Stage the deal left when it moved to Follow Up. Optional on older payloads. */
+  followUpFromStatus?: DealStage | string | null;
+  followUpAt?: string | null;
+  followUpBy?: PersonRef | null;
   /** Staff view of the customer cars link. Token is never returned after create. */
   turnCarsLink?: TurnCarsLink | null;
 }
@@ -427,6 +442,10 @@ export interface LenderMatch {
   processingFee?: number;
   estimateOnly?: boolean;
   notes?: string[];
+  /** True when this lender is on the unverified-rates list. */
+  ratesUnverified?: boolean;
+  /** Set when Cyprus is suggested after America First cuts the deal back for DTI. */
+  fallbackFor?: string;
   /**
    * How this lender has matched DealersCloud on similar deals.
    * Missing when approval tracking is off — the row stays as it was.
@@ -632,6 +651,8 @@ export interface DealDetail extends DealSummary {
     estPayment?: number;
     readiness: number;
     flags: DealFlag[];
+    /** Ranking / fallback warnings. Missing on older payloads. */
+    warnings?: { code: string; message: string }[];
     aiSummary?: string;
     aiProvider?: string;
     hasExtraction?: boolean;
@@ -1071,6 +1092,8 @@ export interface QuoteResult {
   fitCount: number;
   total: number;
   topReasons?: string[];
+  /** Ranking / fallback warnings. Missing when ranking v2 is off. */
+  warnings?: { code: string; message: string }[];
   /** Lenders a program rule removed. Missing when rules are off. */
   doesntQualify?: LenderMatch[];
 }
@@ -1082,4 +1105,4 @@ export interface RateGuide {
   assumptions: string;
 }
 
-export type DealScope = 'needs_me' | 'open' | 'mine' | 'closed' | 'drafts' | 'dead';
+export type DealScope = 'needs_me' | 'open' | 'mine' | 'closed' | 'drafts' | 'dead' | 'follow_up';

@@ -13,6 +13,7 @@ export const REFRESH_LOCK_STORAGE_KEY = "suprah_refresh_lock";
 export const REFRESH_LOCK_NAME = "suprah-main-refresh";
 export const REFRESH_LOCK_TTL_MS = 15_000;
 export const REFRESH_LOCK_WAIT_MS = 12_000;
+export const REFRESH_UNAUTHORIZED_RETRY_WAIT_MS = 250;
 
 const ACCESS_TOKEN_EXPIRY_BUFFER_MS = 30_000;
 
@@ -229,10 +230,74 @@ export function freshSiblingAccessToken(
   return latestToken;
 }
 
+export function refreshRequestBody(
+  refreshToken: string | null | undefined,
+): { refreshToken: string } | Record<string, never> {
+  return refreshToken ? { refreshToken } : {};
+}
+
+/**
+ * After a 401, retry with a newer stored refresh token when one appeared.
+ * Otherwise send an empty body so the shared cookie can renew the session
+ * without a stale localStorage token poisoning the request.
+ */
+export function refreshBodyForUnauthorizedRetry(
+  sentRefreshToken: string | null | undefined,
+  latestRefreshToken: string | null | undefined,
+): { refreshToken: string } | Record<string, never> {
+  if (latestRefreshToken && latestRefreshToken !== sentRefreshToken) {
+    return refreshRequestBody(latestRefreshToken);
+  }
+  return {};
+}
+
+function refreshErrorStatus(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } } | null)?.response?.status;
+}
+
+/**
+ * POST /refresh-tokens once, and on 401/403 retry at most once.
+ * The retry is cookie-only unless storage now holds a different refresh token.
+ */
+export async function refreshWithUnauthorizedRetry<T>(options: {
+  readRefreshToken: () => string | null;
+  post: (body: { refreshToken?: string } | Record<string, never>) => Promise<T>;
+  recoverSibling?: () => Promise<T | null> | T | null;
+  waitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<T> {
+  const sentRefreshToken = options.readRefreshToken();
+  try {
+    return await options.post(refreshRequestBody(sentRefreshToken));
+  } catch (error) {
+    const status = refreshErrorStatus(error);
+    if (status !== 401 && status !== 403) throw error;
+
+    const waitMs = options.waitMs ?? REFRESH_UNAUTHORIZED_RETRY_WAIT_MS;
+    const sleep =
+      options.sleep ||
+      ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    await sleep(waitMs);
+
+    const sibling = options.recoverSibling ? await options.recoverSibling() : null;
+    if (sibling) return sibling;
+
+    const latestRefreshToken = options.readRefreshToken();
+    return await options.post(
+      refreshBodyForUnauthorizedRetry(sentRefreshToken, latestRefreshToken),
+    );
+  }
+}
+
 export function persistAccessToken(token: string | null): void {
   if (!canUseStorage()) return;
   try {
-    if (token) localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+    const next = token || null;
+    const stored = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || null;
+    // Rewriting the same token would bump `suprah_auth_sync` and wake every
+    // other tab, which is what started the cross-tab write loop.
+    if (next === stored) return;
+    if (next) localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, next);
     else localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
     localStorage.setItem(AUTH_SYNC_STORAGE_KEY, String(Date.now()));
   } catch {
@@ -309,4 +374,65 @@ export function writeWindowAccessToken(token: string | null): void {
     (window as unknown as { __AUTH_TOKEN__?: string | null }).__AUTH_TOKEN__ = token;
   }
   persistAccessToken(token);
+}
+
+/**
+ * Adopt a token another tab already persisted. Updates this tab's memory
+ * only — writing localStorage again would rebroadcast `suprah_auth_sync`.
+ */
+export function adoptRemoteAccessToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  (window as unknown as { __AUTH_TOKEN__?: string | null }).__AUTH_TOKEN__ = token;
+}
+
+const AUTH_INDEXED_DB_NAME = "action-auto-auth";
+const AUTH_INDEXED_DB_STORE = "tokens";
+
+function closeAuthDb(db: IDBDatabase | null | undefined): void {
+  try {
+    db?.close();
+  } catch {
+    // Closing must never break sign-in.
+  }
+}
+
+/** Mirror the access token for the service worker, then close the connection. */
+export function syncAccessTokenToIndexedDB(token: string | null): void {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const request = indexedDB.open(AUTH_INDEXED_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(AUTH_INDEXED_DB_STORE)) {
+        db.createObjectStore(AUTH_INDEXED_DB_STORE);
+      }
+    };
+    request.onerror = () => {
+      try {
+        closeAuthDb(request.result);
+      } catch {
+        // A failed open has no connection to close.
+      }
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        if (!db.objectStoreNames.contains(AUTH_INDEXED_DB_STORE)) {
+          closeAuthDb(db);
+          return;
+        }
+        const tx = db.transaction(AUTH_INDEXED_DB_STORE, "readwrite");
+        const store = tx.objectStore(AUTH_INDEXED_DB_STORE);
+        if (token) store.put(token, "accessToken");
+        else store.delete("accessToken");
+        tx.oncomplete = () => closeAuthDb(db);
+        tx.onerror = () => closeAuthDb(db);
+        tx.onabort = () => closeAuthDb(db);
+      } catch {
+        closeAuthDb(db);
+      }
+    };
+  } catch (e) {
+    console.warn("[Auth] IndexedDB sync failed", e);
+  }
 }

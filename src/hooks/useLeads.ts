@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/providers/AuthProvider";
-import { useRef, useCallback, useEffect } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import type { LeadStatus } from "@/lib/leadStatus";
 import type { Lead as LinkedLead } from "@/types/lead";
 import type { CustomerArea } from "@/lib/customerArea";
@@ -69,6 +69,9 @@ export interface Lead {
   aiAutoPausedUntil?: string;
   opportunityValue?: number;
   appointment?: any;
+  appointmentAt?: string | null;
+  appointmentBookedAt?: string | null;
+  appointmentStatus?: string | null;
   statusHistory?: {
     from: string;
     to: string;
@@ -139,6 +142,10 @@ interface UseLeadsOptions {
   leadType?: string | null
   dateFrom?: string | null
   dateTo?: string | null
+  appointmentFrom?: string | null
+  appointmentTo?: string | null
+  bookedFrom?: string | null
+  bookedTo?: string | null
   liveRefreshMs?: number
   listScope?: LeadListScope | null
 }
@@ -149,6 +156,7 @@ const delay = (ms: number) => new Promise((res) => setTimeout(res, ms));
 // The default apiClient timeout (30s) is too tight when the DB query is slow
 // on first load or after a sync. 60s gives the backend enough headroom.
 const LEADS_FETCH_TIMEOUT_MS = 60_000;
+export const LEADS_SEARCH_DELAY_MS = 300;
 export const LEAD_INBOX_SCOPE = "inbox" as const;
 export type LeadListScope = typeof LEAD_INBOX_SCOPE;
 const scopeParams = (listScope: LeadListScope | null | undefined) => (listScope ? { listScope } : {});
@@ -173,11 +181,21 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
   leadType = null,
   dateFrom = null,
   dateTo = null,
+  appointmentFrom = null,
+  appointmentTo = null,
+  bookedFrom = null,
+  bookedTo = null,
   liveRefreshMs = 0,
   listScope = null,
   } = options
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
+  const [querySearch, setQuerySearch] = useState(search);
+  useEffect(() => {
+    if (querySearch === search) return;
+    const timer = setTimeout(() => setQuerySearch(search), LEADS_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [search, querySearch]);
 
   // Concurrency guard: only one invalidate+refetch runs at a time.
   // Without this, concurrent mutation onSuccess callbacks (e.g. markAsRead
@@ -199,8 +217,8 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
     params.append("page", pageNumber.toString());
     params.append("limit", limit.toString());
 
-    if (search) {
-      params.append("search", search);
+    if (querySearch) {
+      params.append("search", querySearch);
     }
 
     if (
@@ -266,6 +284,22 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
       params.append("dateTo", dateTo);
     }
 
+    if (appointmentFrom) {
+      params.append("appointmentFrom", appointmentFrom);
+    }
+
+    if (appointmentTo) {
+      params.append("appointmentTo", appointmentTo);
+    }
+
+    if (bookedFrom) {
+      params.append("bookedFrom", bookedFrom);
+    }
+
+    if (bookedTo) {
+      params.append("bookedTo", bookedTo);
+    }
+
     const response = await apiClient.get(
       `/api/leads?${params.toString()}`,
       {
@@ -291,13 +325,12 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
     isFetching,
     isPlaceholderData,
     isError,
-    refetch,
   } = useQuery({
     queryKey: [
       "leads",
       page,
       limit,
-      search,
+      querySearch,
       status,
       statusGroup,
       sortBy,
@@ -310,6 +343,10 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
       leadType,
       dateFrom,
       dateTo,
+      appointmentFrom,
+      appointmentTo,
+      bookedFrom,
+      bookedTo,
       customerArea,
       stockLetter,
       needsReply,
@@ -328,6 +365,7 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
     refetchOnWindowFocus: false,
 
     refetchInterval: liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
 
     retry: (failureCount, error: any) => {
       if (
@@ -355,7 +393,6 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
       try {
         if (waitMs > 0) await delay(waitMs);
         await queryClient.invalidateQueries({ queryKey: ["leads"] });
-        await refetch();
       } finally {
         refetchInProgress.current = false;
         if (refetchQueued.current) {
@@ -364,7 +401,7 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
         }
       }
     },
-    [queryClient, refetch],
+    [queryClient],
   );
 
   useEffect(() => {
@@ -569,7 +606,7 @@ export const useLeads = (options: UseLeadsOptions = {}) => {
     pages: data?.pages || 1,
     isLoading,
     isFetching,
-    isPlaceholderData,
+    isPlaceholderData: isPlaceholderData || querySearch !== search,
     isError,
 
     refetch: stableRefetch,
@@ -639,6 +676,7 @@ export const useLeadStatusCounts = (liveRefreshMs = 0, options: { mine?: boolean
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     refetchInterval: enabled && liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return { counts: data || {}, isLoading };
@@ -666,6 +704,7 @@ export const useLeadLocationCounts = (liveRefreshMs = 0, listScope: LeadListScop
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     refetchInterval: liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return { counts: data || {}, isLoading };
@@ -693,6 +732,7 @@ export const useLeadTypeCounts = (liveRefreshMs = 0, listScope: LeadListScope | 
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     refetchInterval: liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return { counts: data || {}, isLoading };
@@ -720,6 +760,7 @@ export const useLeadStockCounts = (liveRefreshMs = 0, listScope: LeadListScope |
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     refetchInterval: liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return { counts: data || {}, isLoading };
@@ -751,6 +792,7 @@ export const useAssignedNewCount = (enabled: boolean, liveRefreshMs = 0) => {
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     refetchInterval: enabled && liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return { count: data?.count || 0, total: data?.total ?? null, open: data?.open ?? null };
@@ -838,6 +880,7 @@ export const useLeadMentionCount = (enabled: boolean, liveRefreshMs = 0) => {
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     refetchInterval: enabled && liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return data || 0;
@@ -882,6 +925,7 @@ export const useNeedsReplyCount = (enabled: boolean, liveRefreshMs = 0) => {
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     refetchInterval: enabled && liveRefreshMs > 0 ? liveRefreshMs : false,
+    refetchIntervalInBackground: false,
   });
 
   return data || 0;

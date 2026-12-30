@@ -51,7 +51,6 @@ import {
 } from "@/utils/calendar.utils";
 import { useTeamMembers } from "@/hooks/useTeamPulse";
 // Native iOS app — quick-nav pills are filtered to the v1 feature scope.
-import { filterNavForNativeApp } from "@/lib/native-app";
 import { useIsNativeApp } from "@/components/mobile/useIsNativeApp";
 
 import { LogisticsMonitor } from "./components/LogisticsMonitor";
@@ -69,6 +68,7 @@ import { WhoIsOut } from "./components/WhoIsOut";
 import { TeamShiftsWidget } from "@/components/hr/TeamShiftsWidget";
 import { InventorySnapshot } from "./components/InventorySnapshot";
 import { StoriesRail } from "@/components/dashboard/StoriesRail";
+import { SalesFinanceLeaderboard } from "@/components/dashboard/sales-finance-leaderboard/SalesFinanceLeaderboard";
 import { YouTubeMusicPanel } from "@/components/dashboard/YouTubeMusicPanel";
 import { EmployeeOfMonthPanel } from "./components/EmployeeOfMonthPanel";
 // Suprah YapLine — live PTT channels + recent voice activity, embedded
@@ -787,7 +787,7 @@ export default function Dashboard() {
   // Native iOS app: show only the v1 features in the quick-nav pill row.
   const isNativeApp = useIsNativeApp();
   const quickNav = React.useMemo(
-    () => (isNativeApp ? filterNavForNativeApp(QUICK_NAV) : QUICK_NAV),
+    () => (isNativeApp ? QUICK_NAV.filter((item) => item.href !== "/subscription") : QUICK_NAV),
     [isNativeApp],
   );
   const { user: rawUser } = useAuthActions();
@@ -941,6 +941,8 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      <SalesFinanceLeaderboard />
 
       {/* ── Social strip: Stories + Notes ── */}
       <StoriesRail me={rawUser} />

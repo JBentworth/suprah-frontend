@@ -15,7 +15,7 @@ import {
   ShieldAlert, Sparkles, AlertTriangle, Info, CircleAlert, Eye, Lock, User, Users, Car, ClipboardList,
   FileStack, History, MessagesSquare, BarChart3, Repeat, CheckCircle2, Loader2, FileDown, MoreHorizontal, UserPlus,
   ChevronDown, Landmark, Search, StepBack, Star, Tag, Wallet, CalendarClock, LayoutGrid, ArrowRight, Trash2, Truck,
-  Archive, ArchiveRestore, ScrollText, PiggyBank,
+  Archive, ArchiveRestore, ScrollText, PiggyBank, Hourglass,
 } from 'lucide-react';
 import { Button, Card, CardHeader, Kicker, Modal, Textarea, Tabs, Avatar, Pill, Skeleton, ErrorBanner, Checkbox, Menu, Input, Segmented, Select, Field } from './ui';
 import { DealMeetingLink } from './DealMeetingLink';
@@ -23,7 +23,8 @@ import { DcHandoffPanel } from './DcHandoffPanel';
 import { OutcomeCard } from './OutcomeCard';
 import { CustomerStatusPanel } from './CustomerStatusPanel';
 import { Linkify } from './Linkify';
-import { StageBadge, SourceBadge, CreditAppReceivedBadge, SmsConsentBadge, MissingChecklist, CompletenessChecklist, IncompleteBadge, SlaTimer, OfferCountdown, ReadinessRing, FitPill, TrackRecordNote } from './parts';
+import { StageBadge, DealSourceBadge, CreditAppReceivedBadge, DealWarningChips, DealWarningNotes, SmsConsentBadge, MissingChecklist, CompletenessChecklist, IncompleteBadge, SlaTimer, OfferCountdown, ReadinessRing, FitPill, TrackRecordNote } from './parts';
+import { afcuDtiFallbackNotice, cyprusFallbackVisible, ratesUnverifiedVisible, signedResponseWarnings, RATES_UNVERIFIED_LABEL } from '@/lib/deal-desk/cashWarnings';
 import { canEditDeal, isEditableIncompleteStage } from '@/lib/deal-desk/completeness';
 import { ClaimSalespersonButton, UnassignedBadge, UnassignedSalespersonBanner } from './ClaimSalesperson';
 import { canShowSalespersonClaim, isUnassignedDeal } from '@/lib/deal-desk/salespersonClaim';
@@ -41,6 +42,7 @@ import { useDeal, useBootstrap, toast } from '@/lib/deal-desk/hooks';
 import { dealDeskApi } from '@/lib/deal-desk/api';
 import { STEPPER, STAGE_META, money, duration, shortTime, cn } from '@/lib/deal-desk/format';
 import { stageGateFailure } from '@/lib/deal-desk/missing';
+import { canMoveToFollowUp, followUpBackLabel, followUpInMoreMenu, followUpPickerStages, followUpReturnStage, isFollowUpStage } from '@/lib/deal-desk/followUp';
 import { doesntQualifyList, eligibilityStatus, lenderReasonLine } from '@/lib/deal-desk/lenderRules';
 import { LenderEligibilityBlock, UnknownChip } from './LenderEligibility';
 import { readFeatures, summaryTradeLines, type TradeLine, type TradeTotals } from '@/lib/deal-desk/trades';
@@ -48,10 +50,14 @@ import { participantPeople } from '@/lib/deal-desk/mentions';
 import {
   canShowMarkSigned,
   canShowMoveBack,
+  DC_DEAL_ID_HELPER,
+  DC_DEAL_ID_LABEL,
   dcDealNumberError,
+  dcDealNumberFormatWarning,
   dcDealNumberPrefill,
   earlierMoveBackStages,
   markSignedBody,
+  stripDcDealNumberInput,
   moveBackBody,
   previousMoveBackStage,
   stageDisplayLabel,
@@ -63,7 +69,7 @@ type ModalKind = null | 'info' | 'cancel' | 'delete' | 'undoFunded' | 'dead' | '
 type AssignRole = 'fm' | 'reviewer' | 'salesperson';
 
 const STAGE_NAME: Record<string, string> = {
-  submitted: 'Waiting pickup', picked_up: 'In review', structured: 'Structured', ready_for_fi: 'Ready for F&I', in_fi: 'In F&I', signed: 'Signed',
+  submitted: 'Waiting pickup', picked_up: 'In review', structured: 'Structured', ready_for_fi: 'Ready for F&I', in_fi: 'In F&I', follow_up: 'Follow Up', signed: 'Signed',
 };
 
 export function DealWorkspace({ id }: { id: string }) {
@@ -247,8 +253,9 @@ function Header({ deal, sla, perms, onDeal, leadId, onOpenCrmChat }: { deal: Dea
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm font-semibold text-muted-foreground">#{deal.dealNumber}</span>
-            <SourceBadge source={deal.source} />
+            <DealSourceBadge deal={deal} />
             <CreditAppReceivedBadge deal={deal} />
+            <DealWarningChips deal={deal} />
             <SmsConsentBadge consent={deal.smsConsent} className="max-sm:hidden" />
             {deal.dead && <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300"><Archive className="size-3" />Dead</span>}
             <StageBadge stage={deal.stage} />
@@ -273,6 +280,7 @@ function Header({ deal, sla, perms, onDeal, leadId, onOpenCrmChat }: { deal: Dea
             <CompletenessChecklist deal={deal} dealId={deal.id} className="mt-2 max-w-3xl" />
           )}
           <MissingChecklist deal={deal} className="mt-2" />
+          <DealWarningNotes deal={deal} className="mt-2 max-w-3xl" />
           <DuplicateStockWarning className="mt-2 max-w-3xl" stockNumber={deal.vehicle?.stockNumber || deal.stockNumber} hits={deal.duplicateStock} excludeDealId={deal.id} />
         </div>
         <div className="flex items-center gap-3 sm:gap-4">
@@ -351,6 +359,7 @@ function NextStep({
   const [blocked, setBlocked] = React.useState<{ title: string; body?: string } | null>(null);
   const [soldBlock, setSoldBlock] = React.useState<ReturnType<typeof parseVehicleUnavailable>>(null);
   const [soldOverride, setSoldOverride] = React.useState(false);
+  const [followUpPick, setFollowUpPick] = React.useState('');
   const blocking = (deal.analysis?.flags || []).filter((f) => f.level === 'block');
   React.useEffect(() => { setBlocked(null); setSoldBlock(null); setSoldOverride(false); }, [deal.id, deal.stage]);
   const run = async (a: Act) => {
@@ -373,7 +382,7 @@ function NextStep({
         if (gate) {
           setBlocked(gate);
           toast({ title: gate.title, body: gate.body, tone: 'warn' }, 12000);
-        } else {
+        } else if (!/ai sharing was not allowed/i.test(String(e?.message || ''))) {
           toast({ title: 'That didn’t work', body: e.message, tone: 'error' }, 8000);
         }
       }
@@ -533,14 +542,18 @@ function NextStep({
       tone = 'emerald';
       icon = <CheckCircle2 className="size-5" />;
       title = 'Signed — waiting for funding';
-      body = 'Mark it funded when the lender pays.';
+      body = deal.dcDealNumber
+        ? `${DC_DEAL_ID_LABEL} ${deal.dcDealNumber}. Mark it funded when the lender pays.`
+        : 'Mark it funded when the lender pays.';
       if (perms.markFunded) main.push({ key: 'funded', label: 'Mark funded', icon: <BadgeDollarSign className="size-4" />, variant: 'success', run: () => dealDeskApi.changeStage(deal.id, 'funded'), ok: 'Marked funded' });
       break;
     case 'funded':
       tone = 'emerald';
       icon = <BadgeDollarSign className="size-5" />;
       title = 'Funded';
-      body = perms.undoFunded ? 'This deal is complete. Marked funded by mistake? Use More → Undo Funded.' : 'This deal is complete.';
+      body = deal.dcDealNumber
+        ? `${DC_DEAL_ID_LABEL} ${deal.dcDealNumber}. ${perms.undoFunded ? 'This deal is complete. Marked funded by mistake? Use More → Undo Funded.' : 'This deal is complete.'}`
+        : perms.undoFunded ? 'This deal is complete. Marked funded by mistake? Use More → Undo Funded.' : 'This deal is complete.';
       break;
     case 'cancelled':
       tone = 'rose';
@@ -548,9 +561,40 @@ function NextStep({
       title = 'Cancelled';
       body = deal.cancelReason || '';
       break;
+    case 'follow_up': {
+      tone = 'muted';
+      icon = <Hourglass className="size-5" />;
+      title = 'Follow Up — waiting on the customer';
+      const backTo = followUpReturnStage(deal);
+      body = backTo
+        ? `Parked here until the customer responds. One click puts it back in ${STAGE_META[backTo]?.label || backTo}.`
+        : 'Parked here until the customer responds. Pick the status to return to.';
+      if (backTo) {
+        main.push({
+          key: backTo === 'structured' || backTo === 'ready_for_fi' || backTo === 'in_fi' ? (backTo === 'in_fi' ? 'startFi' : backTo === 'ready_for_fi' ? 'approve' : 'analyze') : 'followUpBack',
+          label: followUpBackLabel(deal),
+          icon: <Undo2 className="size-4" />,
+          variant: 'success',
+          gate: backTo === 'structured' || backTo === 'ready_for_fi' || backTo === 'in_fi',
+          run: () => dealDeskApi.changeStage(deal.id, backTo),
+          ok: `Back to ${STAGE_META[backTo]?.label || backTo}`,
+        });
+      }
+      break;
+    }
   }
   if (canShowMarkSigned({ markSigned: perms.markSigned, stage: deal.stage, dead: deal.dead }) && !main.some((a) => a.key === 'signed')) {
     main.push({ key: 'signed', label: 'Mark signed', icon: <PenLine className="size-4" />, variant: deal.stage === 'in_fi' ? 'success' : 'outline', onClick: () => openModal('signed') });
+  }
+  if (canMoveToFollowUp(deal) && !main.some((a) => a.key === 'followUp')) {
+    main.push({
+      key: 'followUp',
+      label: 'Move to Follow Up',
+      icon: <Hourglass className="size-4" />,
+      variant: 'outline',
+      run: () => dealDeskApi.changeStage(deal.id, 'follow_up'),
+      ok: 'Moved to Follow Up',
+    });
   }
   if (!title) return null;
 
@@ -580,6 +624,14 @@ function NextStep({
       },
     });
   if (perms.downloadSummary) more.push({ label: 'Open summary PDF', icon: <FileDown />, hint: 'Opens in a new tab to print', onClick: () => dealDeskApi.downloadSummary(deal.id, deal.dealNumber, true).catch((e) => toast({ title: 'Couldn’t build the PDF', body: e.message, tone: 'error' })) });
+  if (followUpInMoreMenu(deal)) {
+    more.push({
+      label: 'Move to Follow Up',
+      icon: <Hourglass />,
+      hint: 'Park it until the customer responds',
+      onClick: () => run({ key: 'followUp', label: 'Move to Follow Up', icon: null, run: () => dealDeskApi.changeStage(deal.id, 'follow_up'), ok: 'Moved to Follow Up' }),
+    });
+  }
   if (perms.returnToQueue) more.push({ label: 'Put back in queue', icon: <Undo2 />, onClick: () => run({ key: 'return', label: '', icon: null, run: () => dealDeskApi.returnToQueue(deal.id), ok: 'Back in the queue' }) });
   if (perms.release) more.push({ label: 'Release to F&I queue', icon: <LogOut />, onClick: () => openModal('release') });
   if (perms.revealSsn) more.push({ label: 'View SSN', icon: <Eye />, hint: 'Logged', onClick: () => openModal('ssn') });
@@ -651,6 +703,33 @@ function NextStep({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {deal.stage === 'offered' && <OfferCountdown expiresAt={deal.offer?.expiresAt} offeredAt={deal.offer?.offeredAt} big={perms.acceptOffer} />}
+          {isFollowUpStage(deal.stage) && !followUpReturnStage(deal) && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Select value={followUpPick} onChange={(e) => setFollowUpPick(e.target.value)} aria-label="Status to return to" className="h-11 min-w-[12rem]">
+                <option value="">Pick a status</option>
+                {followUpPickerStages().map((option) => (
+                  <option key={option.stage} value={option.stage}>{option.label}</option>
+                ))}
+              </Select>
+              <Button
+                size="lg"
+                variant="success"
+                disabled={!followUpPick}
+                loading={busy === 'followUpBack'}
+                icon={<Undo2 className="size-4" />}
+                onClick={() => run({
+                  key: followUpPick === 'structured' || followUpPick === 'ready_for_fi' || followUpPick === 'in_fi' ? (followUpPick === 'in_fi' ? 'startFi' : followUpPick === 'ready_for_fi' ? 'approve' : 'analyze') : 'followUpBack',
+                  label: 'Back',
+                  icon: null,
+                  gate: followUpPick === 'structured' || followUpPick === 'ready_for_fi' || followUpPick === 'in_fi',
+                  run: () => dealDeskApi.changeStage(deal.id, followUpPick),
+                  ok: `Back to ${STAGE_META[followUpPick as keyof typeof STAGE_META]?.label || followUpPick}`,
+                })}
+              >
+                Back
+              </Button>
+            </div>
+          )}
           {main.map((a) =>
             a.href ? (
               <Link key={a.key} href={a.href}><Button size="lg" icon={a.icon}>{a.label}</Button></Link>
@@ -710,7 +789,7 @@ function DealModals({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal]);
   const earlierStages = earlierMoveBackStages(deal);
-  const signedProblem = dcDealNumberError(dcNumber);
+  const signedFormatWarning = dcDealNumberFormatWarning(dcNumber);
   const run = async (key: string, fn: () => Promise<{ deal: DealDetail }>, success?: string) => {
     setBusy(key);
     try {
@@ -812,14 +891,14 @@ function DealModals({
         open={modal === 'signed'}
         onClose={close}
         title={`Mark deal #${deal.dealNumber} signed?`}
-        description="Enter the DealersCloud deal number. It has to be digits only."
+        description="Enter the DealersCloud Deal ID from the signed deal. Numbers only."
         footer={
           <>
             <Button variant="outline" onClick={close}>Cancel</Button>
             <Button
               variant="success"
               loading={busy === 'signed'}
-              disabled={!!signedProblem}
+              disabled={!dcNumber.trim()}
               icon={<PenLine className="size-4" />}
               onClick={async () => {
                 const body = markSignedBody(dcNumber);
@@ -832,7 +911,9 @@ function DealModals({
                 try {
                   const res = await dealDeskApi.changeStage(deal.id, 'signed', undefined, body.dcDealNumber);
                   onDeal(res.deal);
-                  toast({ title: 'Marked signed', tone: 'success' }, 3000);
+                  const notices = signedResponseWarnings(res);
+                  if (notices.length) toast({ title: 'Marked signed', body: notices.join(' '), tone: 'warn' }, 10000);
+                  else toast({ title: 'Marked signed', tone: 'success' }, 3000);
                   close();
                 } catch (e: unknown) {
                   const message = e instanceof Error ? e.message : 'Couldn’t mark the deal signed.';
@@ -848,20 +929,29 @@ function DealModals({
           </>
         }
       >
-        <Field label="DealersCloud deal #" required error={signedError || (dcNumber && signedProblem) || undefined} hint="Digits only, from DealersCloud.">
+        <Field
+          label={DC_DEAL_ID_LABEL}
+          required
+          error={signedError || undefined}
+        >
           <Input
             value={dcNumber}
             onChange={(e) => {
-              setDcNumber(e.target.value);
+              setDcNumber(stripDcDealNumberInput(e.target.value));
               setSignedError(null);
             }}
             inputMode="numeric"
+            pattern="[0-9]*"
             autoComplete="off"
-            placeholder="DealersCloud deal number"
-            aria-label="DealersCloud deal number"
+            placeholder="919674"
+            aria-label={DC_DEAL_ID_LABEL}
             autoFocus
           />
         </Field>
+        <p className="mt-1.5 text-xs text-muted-foreground">{DC_DEAL_ID_HELPER}</p>
+        {signedFormatWarning && !signedError && (
+          <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300" role="status">{signedFormatWarning}</p>
+        )}
       </Modal>
 
       <Modal open={modal === 'cancel'} onClose={close} title={`Cancel deal #${deal.dealNumber}?`} description="This closes the deal for everyone. It stays in history." footer={<><Button variant="outline" onClick={close}>Keep deal</Button><Button variant="danger" loading={busy === 'cancel'} disabled={note.trim().length < 3} onClick={() => run('cancel', () => dealDeskApi.changeStage(deal.id, 'cancelled', note.trim()), 'Deal cancelled')}>Cancel deal</Button></>}>
@@ -1105,6 +1195,9 @@ function Overview({ deal, perms, openAssign }: { deal: DealDetail; perms: DealPe
           <dl className="px-4 py-2 sm:px-5">
             <KV k="Buying" v={[deal.vehicleLabel, v.color].filter(Boolean).join(' · ') || '—'} />
             <KV k="VIN · stock · VTR" v={[v.vin, v.stockNumber, v.vtrNumber].filter(Boolean).join(' · ') || '—'} mono />
+            {deal.dcDealNumber != null && deal.dcDealNumber > 0 && (deal.stage === 'signed' || deal.stage === 'funded' || deal.stage === 'in_fi') && (
+              <KV k={DC_DEAL_ID_LABEL} v={String(deal.dcDealNumber)} mono />
+            )}
             <KV k="Miles · condition" v={`${v.mileage != null ? `${v.mileage.toLocaleString()} mi` : '—'} · ${v.condition || '—'}`} />
             <KV k="Book value" v={v.bookValue ? `${money(v.bookValue)}${v.bookSource ? ` (${v.bookSource})` : ''}` : '—'} />
             {tradeList ? (
@@ -1341,6 +1434,11 @@ function Numbers({ deal, perms, onDeal }: { deal: DealDetail; perms: DealPermiss
             <p className="text-xs text-muted-foreground">{fits.length} ranked{blocked.length ? ` · ${blocked.length} don’t qualify` : ''} · lowest rate first · priced from each lender’s rate sheet</p>
           </div>
         </div>
+        {afcuDtiFallbackNotice(deal) && (
+          <p data-testid="afcu-dti-fallback" className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
+            {afcuDtiFallbackNotice(deal)}
+          </p>
+        )}
         {fits.length ? (
           <div className="grid gap-3 md:grid-cols-2">
             {fits.map((m, i) => (
@@ -1447,7 +1545,7 @@ function LenderCard({ m, deal, perms, onDeal, best, chosen, isSelected }: { m: L
     }
   };
   return (
-    <Card className={cn('overflow-hidden transition-all', chosen ? 'border-primary ring-2 ring-primary/20' : isSelected ? 'border-primary/50' : best ? 'border-emerald-500/40' : '')}>
+    <Card className={cn('overflow-hidden transition-all', chosen ? 'border-primary ring-2 ring-primary/20' : cyprusFallbackVisible(m) ? 'border-amber-500/50 ring-2 ring-amber-500/25' : isSelected ? 'border-primary/50' : best ? 'border-emerald-500/40' : '')}>
       <div className={cn('p-4', chosen && 'bg-primary/5')}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1458,6 +1556,8 @@ function LenderCard({ m, deal, perms, onDeal, best, chosen, isSelected }: { m: L
               <FitPill fit={m.fit} />
               {eligibilityStatus(m) === 'unknown' && <UnknownChip />}
               {m.estimateOnly && <Pill className="border-border text-muted-foreground">“As low as”</Pill>}
+              {ratesUnverifiedVisible(m) && <Pill className="border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200">{RATES_UNVERIFIED_LABEL}</Pill>}
+              {cyprusFallbackVisible(m) && <Pill className="border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200">AFCU DTI fallback</Pill>}
             </div>
             <div className="mt-1.5 truncate text-base font-semibold">{m.name}</div>
             <div className="truncate text-xs text-muted-foreground">{m.tierLabel || (m.type || '').replace('_', ' ')}</div>
@@ -1700,7 +1800,7 @@ function Timeline({ deal, events, sla }: { deal: DealDetail; events: { id: strin
         <Kicker className="mb-3">Time in each stage</Kicker>
         <div className="flex h-3 overflow-hidden rounded-full bg-muted">
           {deal.stageHistory.filter((h) => h.durationMs).map((h, i) => (
-            <div key={i} title={`${h.label}: ${duration(h.durationMs)}`} className={cn(STAGE_META[h.stage].dot, i > 0 && 'border-l-2 border-card')} style={{ width: `${((h.durationMs || 0) / totalMs) * 100}%` }} />
+            <div key={i} title={`${h.label}: ${duration(h.durationMs)}`} className={cn(STAGE_META[h.stage]?.dot || 'bg-muted-foreground', i > 0 && 'border-l-2 border-card')} style={{ width: `${((h.durationMs || 0) / totalMs) * 100}%` }} />
           ))}
         </div>
         <ul className="mt-4 space-y-2">
@@ -1710,7 +1810,7 @@ function Timeline({ deal, events, sla }: { deal: DealDetail; events: { id: strin
             const live = !h.exitedAt && i === deal.stageHistory.length - 1;
             return (
               <li key={i} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 text-sm">
-                <span className={cn('size-2.5 rounded-full', STAGE_META[h.stage].dot, live && 'animate-pulse')} />
+                <span className={cn('size-2.5 rounded-full', STAGE_META[h.stage]?.dot || 'bg-muted-foreground', live && 'animate-pulse')} />
                 <span className="min-w-0 truncate">
                   <b className="font-medium">{h.label}</b>
                   <span className="text-muted-foreground"> · {h.actorName || 'System'} · {shortTime(h.enteredAt)}</span>
