@@ -238,8 +238,9 @@ export function refreshRequestBody(
 
 /**
  * After a 401, retry with a newer stored refresh token when one appeared.
- * Otherwise send an empty body so the shared cookie can renew the session
- * without a stale localStorage token poisoning the request.
+ * Otherwise send an empty body so the shared cookie can renew the session.
+ * Never replay the token that just failed — after the backend grace window
+ * that replay revokes the login family.
  */
 export function refreshBodyForUnauthorizedRetry(
   sentRefreshToken: string | null | undefined,
@@ -249,6 +250,17 @@ export function refreshBodyForUnauthorizedRetry(
     return refreshRequestBody(latestRefreshToken);
   }
   return {};
+}
+
+/**
+ * A refresh 401/403 is a dead session only after the one allowed retry has
+ * also been rejected. Transient failures never reach this check.
+ */
+export function shouldSignOutAfterRefreshRetry(options: {
+  retryFailed: boolean;
+  error: unknown;
+}): boolean {
+  return options.retryFailed && shouldClearSessionOnRefreshError(options.error);
 }
 
 function refreshErrorStatus(error: unknown): number | undefined {
@@ -352,6 +364,19 @@ export function extractRefreshToken(payload: unknown): string | null {
     refreshToken?: string;
   } | null;
   return data?.data?.refreshToken || data?.refreshToken || null;
+}
+
+/**
+ * Persist the refresh token from a login / verify / passkey response.
+ * Current backends may omit it and rely on the httpOnly cookie; in that
+ * case drop any leftover stored token so the next refresh cannot replay a
+ * previous session. When the backend PR is deployed, the JSON token is kept
+ * in sync with the cookie.
+ */
+export function persistLoginRefreshToken(payload: unknown): string | null {
+  const refreshToken = extractRefreshToken(payload);
+  persistRefreshToken(refreshToken);
+  return refreshToken;
 }
 
 export function signInRedirectUrl(path: string, search = ""): string {

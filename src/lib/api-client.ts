@@ -13,7 +13,7 @@ import {
   readPersistedRefreshToken,
   readWindowAccessToken,
   refreshWithUnauthorizedRetry,
-  shouldClearSessionOnRefreshError,
+  shouldSignOutAfterRefreshRetry,
   shouldSkipMainAuthRefresh,
   withCrossTabRefreshLock,
   writeWindowAccessToken,
@@ -600,7 +600,7 @@ class ApiClient {
             return this.client(originalRequest);
           } catch (refreshError) {
             processQueue(refreshError, null);
-            if (shouldClearSessionOnRefreshError(refreshError)) {
+            if (shouldSignOutAfterRefreshRetry({ retryFailed: true, error: refreshError })) {
               // Another tab may have rotated the cookie and stored a newer
               // access token while this refresh was in flight.
               const recovered = currentAccessToken();

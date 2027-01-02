@@ -11,7 +11,7 @@ test("api client uses a single-flight refresh and does not logout on retry 401",
   assert.match(apiClient, /freshSiblingAccessToken/);
   assert.match(apiClient, /refreshWithUnauthorizedRetry/);
   assert.match(apiClient, /shouldSkipMainAuthRefresh/);
-  assert.match(apiClient, /shouldClearSessionOnRefreshError/);
+  assert.match(apiClient, /shouldSignOutAfterRefreshRetry/);
   assert.match(apiClient, /A remaining 401 is an endpoint or/);
   assert.doesNotMatch(
     apiClient,
@@ -21,6 +21,7 @@ test("api client uses a single-flight refresh and does not logout on retry 401",
 
 test("transient refresh failures keep the session", () => {
   assert.match(apiClient, /Token refresh unreachable\. Keeping session for retry/);
-  assert.match(authProvider, /shouldClearSessionOnRefreshError/);
+  assert.match(authProvider, /shouldSignOutAfterRefreshRetry/);
+  assert.match(authProvider, /persistLoginRefreshToken/);
   assert.match(authProvider, /signInRedirectUrl/);
 });

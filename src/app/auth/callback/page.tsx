@@ -4,6 +4,7 @@ import { useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { sanitizeRedirectUrl } from "@/lib/navigation";
+import { persistRefreshToken } from "@/lib/auth-session";
 
 function CallbackContent() {
     const router = useRouter();
@@ -23,6 +24,10 @@ function CallbackContent() {
         // the session will be automatically detected and synchronized.
         // We just need to wait a tick and push them into the dashboard.
         if (token) {
+            // Google sign-in sets the httpOnly refresh cookie and does not
+            // return that token in JSON. Drop a leftover stored token so the
+            // next refresh uses the new cookie instead of a previous session.
+            persistRefreshToken(null);
             // Push to dashboard or specify redirect and force a full refresh so layout triggers the token sync properly.
             const redirectUrl = sanitizeRedirectUrl(searchParams.get("redirect_url"));
             // A SupraSpace return trip is a full cross-origin URL (see

@@ -25,10 +25,11 @@ import {
   extractAccessToken,
   extractRefreshToken,
   isJwtExpired,
+  persistLoginRefreshToken,
   persistRefreshToken,
   readPersistedAccessToken,
   readWindowAccessToken,
-  shouldClearSessionOnRefreshError,
+  shouldSignOutAfterRefreshRetry,
   signInRedirectUrl,
   syncAccessTokenToIndexedDB,
   writeWindowAccessToken,
@@ -256,8 +257,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (nextRefresh) persistRefreshToken(nextRefresh);
             return token || null;
           } catch (err) {
-            if (shouldClearSessionOnRefreshError(err) || isDefinitiveAuthRejection(err)) {
-              // Genuinely no session (no cookie / expired / revoked).
+            if (
+              shouldSignOutAfterRefreshRetry({ retryFailed: true, error: err }) ||
+              isDefinitiveAuthRejection(err)
+            ) {
+              // refreshTokens() already retried once. A remaining 401/403 is a
+              // dead session; network / 5xx never reach this branch as a logout.
               return null;
             }
             // Transient failure (429 / 5xx / network): rethrow so the
@@ -509,7 +514,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!isMissingRefreshTokenError(e)) {
             console.warn("[AuthProvider] Token refresh request failed");
           }
-          if (shouldClearSessionOnRefreshError(e)) return null;
+          if (shouldSignOutAfterRefreshRetry({ retryFailed: true, error: e })) return null;
           // Transient failure: keep any still-present token for the next retry.
           return readWindowAccessToken();
         } finally {
@@ -834,9 +839,8 @@ export function useSignUp() {
         });
 
         const token = extractAccessToken(response.data);
-        const nextRefresh = extractRefreshToken(response.data);
         const userObj = response.data?.data?.user || response.data?.user;
-        if (nextRefresh) persistRefreshToken(nextRefresh);
+        if (token) persistLoginRefreshToken(response.data);
 
         if (token) {
           context?.setAccessToken(token);
@@ -895,9 +899,8 @@ export function useSignUp() {
         });
 
         const token = extractAccessToken(response.data);
-        const nextRefresh = extractRefreshToken(response.data);
         const userObj = response.data?.data?.user || response.data?.user;
-        if (nextRefresh) persistRefreshToken(nextRefresh);
+        if (token) persistLoginRefreshToken(response.data);
 
         if (token) {
           context?.setAccessToken(token);
@@ -946,9 +949,8 @@ export function useSignIn() {
         );
 
         const token = extractAccessToken(response.data);
-        const nextRefresh = extractRefreshToken(response.data);
         const userObj = response.data?.data?.user || response.data?.user;
-        if (nextRefresh) persistRefreshToken(nextRefresh);
+        if (token) persistLoginRefreshToken(response.data);
 
         if (token) {
           context?.setAccessToken(token);

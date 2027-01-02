@@ -11,7 +11,7 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
 import { apiClient } from "@/lib/api-client";
-import { extractAccessToken } from "@/lib/auth-session";
+import { extractAccessToken, extractRefreshToken } from "@/lib/auth-session";
 
 export const PASSKEY_PROMPT_DISMISSED_KEY = "suprah_passkey_prompt_dismissed";
 
@@ -128,7 +128,8 @@ export async function loginWithPasskey(
   return {
     user,
     accessToken,
-    refreshToken: loginPayload?.refreshToken,
+    refreshToken:
+      extractRefreshToken(verifyResponse.data) || loginPayload?.refreshToken,
   };
 }
 

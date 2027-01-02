@@ -30,6 +30,7 @@ function loadPasskeyLib() {
     if (specifier === "@/lib/auth-session") {
       return {
         extractAccessToken: (payload) => payload?.data?.accessToken || payload?.accessToken || null,
+        extractRefreshToken: (payload) => payload?.data?.refreshToken || payload?.refreshToken || null,
       };
     }
     throw new Error(`Unexpected import ${specifier}`);
@@ -74,6 +75,7 @@ test("passkey login requests options, authenticates, and verifies", async () => 
   assert.equal(calls[1].url, "/api/auth/passkey/login/verify");
   assert.equal(calls[1].body.challengeId, "chal-1");
   assert.equal(result.accessToken, "access-1");
+  assert.equal(result.refreshToken, "refresh-1");
   assert.equal(result.user.email, "jason@example.com");
 });
 
